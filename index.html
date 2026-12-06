@@ -893,22 +893,86 @@
         return 'openping://config?' + q.toString();
       }
 
+      let lastBrowserAnchor = null;
+      let pendingBrowserMove = null;
+      let browserConfirmedMoving = false;
+      function browserHaversineM(lat1, lng1, lat2, lng2) {
+        const R = 6371000, dLat = (lat2 - lat1) * Math.PI / 180, dLng = (lng2 - lng1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+        const c = Math.max(0, Math.min(1, a));
+        return R * 2 * Math.atan2(Math.sqrt(c), Math.sqrt(1 - c));
+      }
+      function browserBearingDeg(lat1, lng1, lat2, lng2) {
+        const p1 = lat1 * Math.PI / 180, p2 = lat2 * Math.PI / 180, dl = (lng2 - lng1) * Math.PI / 180;
+        return (Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) * 180 / Math.PI + 360) % 360;
+      }
+
       async function pushBrowserFix(pos) {
         const now = Date.now();
+        if (pos.timestamp && (now - pos.timestamp > 10000)) return;
         if (now - lastBrowserPushMs < 12000) return;
         lastBrowserPushMs = now;
         const mode = syncModeEl.value;
         const roomCode = normRoomWeb(roomEl.value);
         const token = tokenEl.value.trim();
+        const rawLat = Number(pos.coords.latitude), rawLng = Number(pos.coords.longitude);
+        if (!Number.isFinite(rawLat) || !Number.isFinite(rawLng) || (rawLat === 0 && rawLng === 0) || Math.abs(rawLat) > 90 || Math.abs(rawLng) > 180) return;
+        const rawAcc = Math.max(1, Math.min(5000, Math.round(pos.coords.accuracy || 25)));
+        const rawSpd = Number.isFinite(pos.coords.speed) && pos.coords.speed > 0 ? Math.min(95, pos.coords.speed) : 0;
+        let outLat = rawLat, outLng = rawLng, outAcc = rawAcc;
+        let outSpd = (!lastBrowserAnchor ? (rawSpd >= 2.2 && rawAcc <= 20 ? rawSpd : 0) : (rawSpd < 1.35 ? 0 : rawSpd));
+        if (lastBrowserAnchor) {
+          const ageMs = now - lastBrowserAnchor.timestamp;
+          const isColdReg = rawAcc > 35 && lastBrowserAnchor.accuracyMeters <= 15 && ageMs < 120000;
+          const distM = browserHaversineM(lastBrowserAnchor.lat, lastBrowserAnchor.lng, rawLat, rawLng);
+          const impliedSpd = ageMs >= 1000 ? distM / (ageMs / 1000) : 0;
+          const isTeleport = ageMs >= 1000 && ageMs <= 120000 && impliedSpd > 95 && distM > 120;
+          const minMove = Math.max(18, Math.max(lastBrowserAnchor.accuracyMeters, rawAcc) * 1.15);
+          if (isColdReg || isTeleport || distM < minMove) {
+            pendingBrowserMove = null;
+            browserConfirmedMoving = false;
+            if (!isColdReg && !isTeleport && rawAcc < lastBrowserAnchor.accuracyMeters) {
+              const pV = lastBrowserAnchor.accuracyMeters ** 2, cV = rawAcc ** 2, w = pV / (pV + cV);
+              outLat = lastBrowserAnchor.lat + w * (rawLat - lastBrowserAnchor.lat);
+              outLng = lastBrowserAnchor.lng + w * (rawLng - lastBrowserAnchor.lng);
+              outAcc = rawAcc;
+            } else {
+              outLat = lastBrowserAnchor.lat; outLng = lastBrowserAnchor.lng; outAcc = lastBrowserAnchor.accuracyMeters;
+            }
+            outSpd = 0;
+          } else {
+            let consistent = false;
+            if (pendingBrowserMove && (now - pendingBrowserMove.timestamp) <= 120000) {
+              const distAnchorToPending = browserHaversineM(lastBrowserAnchor.lat, lastBrowserAnchor.lng, pendingBrowserMove.lat, pendingBrowserMove.lng);
+              const distFromPending = browserHaversineM(pendingBrowserMove.lat, pendingBrowserMove.lng, rawLat, rawLng);
+              const b1 = browserBearingDeg(lastBrowserAnchor.lat, lastBrowserAnchor.lng, pendingBrowserMove.lat, pendingBrowserMove.lng);
+              const b2 = browserBearingDeg(pendingBrowserMove.lat, pendingBrowserMove.lng, rawLat, rawLng);
+              const d = Math.abs(b1 - b2) % 360;
+              consistent = distFromPending >= Math.max(8, rawAcc * 0.5) && distM > distAnchorToPending && (d > 180 ? 360 - d : d) < 75;
+            }
+            if (!browserConfirmedMoving && !consistent && distM < Math.max(minMove * 2.2, 60)) {
+              pendingBrowserMove = { lat: rawLat, lng: rawLng, timestamp: now };
+              outLat = lastBrowserAnchor.lat; outLng = lastBrowserAnchor.lng; outAcc = lastBrowserAnchor.accuracyMeters; outSpd = 0;
+            } else {
+              browserConfirmedMoving = true;
+              pendingBrowserMove = null;
+              const pV = lastBrowserAnchor.accuracyMeters ** 2, cV = rawAcc ** 2, w = Math.max(0.35, Math.min(0.92, pV / (pV + cV)));
+              outLat = lastBrowserAnchor.lat + w * (rawLat - lastBrowserAnchor.lat);
+              outLng = lastBrowserAnchor.lng + w * (rawLng - lastBrowserAnchor.lng);
+              outSpd = (!consistent && rawSpd < 1.35) ? 0 : rawSpd;
+            }
+          }
+        }
         const fix = {
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
-          accuracyMeters: Math.round(pos.coords.accuracy || 25),
-          speedMps: pos.coords.speed || 0,
+          lat: Number(outLat.toFixed(6)),
+          lng: Number(outLng.toFixed(6)),
+          accuracyMeters: outAcc,
+          speedMps: outSpd,
           provider: 'browser-gps',
           timestamp: now,
           batteryPct: 100
         };
+        lastBrowserAnchor = fix;
         try {
           if (mode === 'gist') {
             const gistId = gistIdEl.value.trim();
@@ -1074,6 +1138,10 @@
       function checkHashInvite() {
         const hash = location.hash || '';
         if (!hash.startsWith('#invite=')) return;
+        if (hash.length > 4096) {
+          history.replaceState(null, '', location.pathname);
+          return;
+        }
         try {
           pendingInvite = decodeInvite(hash.slice('#invite='.length));
           if (!pendingInvite || typeof pendingInvite !== 'object') throw new Error('bad invite');
@@ -1093,10 +1161,12 @@
             return;
           }
           if (pendingInvite.exp && Date.now() > Number(pendingInvite.exp)) {
+            pendingInvite = null;
             inviteSummary.textContent = `This invite link from ${who} expired after 24 hours. Ask them to tap Share Invite Link for a fresh one.`;
             acceptBrowserBtn.style.display = 'none';
             openAppBtn.style.display = 'none';
             inviteModal.style.display = 'flex';
+            history.replaceState(null, '', location.pathname);
             return;
           }
           acceptBrowserBtn.style.display = 'block';
@@ -1114,32 +1184,46 @@
       function applyInviteToForm(inv) {
         syncModeEl.value = (inv.mode === 'server' || inv.mode === 'gdrive') ? inv.mode : 'gist';
         updateSyncModeUI();
-        if (inv.gist) gistIdEl.value = inv.gist;
-        if (inv.endpoint) endpointEl.value = inv.endpoint;
-        if (inv.room) roomEl.value = inv.room;
-        if (inv.token) tokenEl.value = inv.token;
+        if (inv.gist) gistIdEl.value = String(inv.gist).trim().slice(0, 128);
+        if (inv.endpoint) endpointEl.value = String(inv.endpoint).trim().slice(0, 512);
+        if (inv.room) roomEl.value = normRoomWeb(inv.room);
+        if (inv.token) tokenEl.value = String(inv.token).trim().slice(0, 512);
         history.replaceState(null, '', location.pathname);
       }
 
+      let pendingAutoJoinAfterAuth = false;
+
       acceptBrowserBtn.onclick = () => {
         if (!pendingInvite) return;
+        const inv = pendingInvite;
+        pendingInvite = null;
         const n = inviteMyName.value.trim();
         if (n) { browserDeviceName = n; safeStorageSet('openping_web_dev_name', n); }
-        applyInviteToForm(pendingInvite);
+        applyInviteToForm(inv);
         inviteModal.style.display = 'none';
+        if (inv.mode === 'server' && !tokenEl.value.trim()) {
+          pendingAutoJoinAfterAuth = true;
+          statusEl.textContent = `Invite loaded for Room ${normRoomWeb(inv.room || roomEl.value)}! Sign in (or create a free account) below to auto-join and start sharing.`;
+          const emailBox = document.getElementById('cloudEmailInput');
+          if (emailBox) { emailBox.scrollIntoView({ behavior: 'smooth', block: 'center' }); emailBox.focus(); }
+          return;
+        }
         document.getElementById('connectBtn').click();
         startBrowserSharing();
       };
 
       openAppBtn.onclick = () => {
         if (!pendingInvite) return;
-        const deep = buildDeepLink(pendingInvite);
-        applyInviteToForm(pendingInvite);
+        const inv = pendingInvite;
+        pendingInvite = null;
+        const deep = buildDeepLink(inv);
+        applyInviteToForm(inv);
         inviteModal.style.display = 'none';
         location.href = deep;
       };
 
       declineInviteBtn.onclick = () => {
+        pendingInvite = null;
         inviteModal.style.display = 'none';
         history.replaceState(null, '', location.pathname);
       };
@@ -1251,6 +1335,10 @@
           }
           statusEl.textContent = isRegister ? `Account created (${data.email}) — syncing...` : `Signed in as ${data.email} — syncing...`;
           document.getElementById('connectBtn').click();
+          if (pendingAutoJoinAfterAuth) {
+            pendingAutoJoinAfterAuth = false;
+            startBrowserSharing();
+          }
         } catch (err) {
           statusEl.textContent = `Auth error: ${err.message}`;
         }
@@ -1395,7 +1483,7 @@
         }
         const tr = primary.trail;
         let meters = 0;
-        const validTr = tr.filter((p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)) && Math.abs(Number(p.lat)) <= 90 && Math.abs(Number(p.lng)) <= 180);
+        const validTr = tr.filter((p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)) && !(Number(p.lat) === 0 && Number(p.lng) === 0) && Math.abs(Number(p.lat)) <= 90 && Math.abs(Number(p.lng)) <= 180);
         for (let i = 1; i < validTr.length; i++) {
           const R = 6371000;
           const prevLat = Number(validTr[i - 1].lat), prevLng = Number(validTr[i - 1].lng);
@@ -1403,7 +1491,9 @@
           const dLat = (curLat - prevLat) * Math.PI / 180;
           const dLng = (curLng - prevLng) * Math.PI / 180;
           const a = Math.sin(dLat/2)**2 + Math.cos(prevLat*Math.PI/180)*Math.cos(curLat*Math.PI/180)*Math.sin(dLng/2)**2;
-          const c = Math.max(0, Math.min(1, a)); meters += R * 2 * Math.atan2(Math.sqrt(c), Math.sqrt(1 - c));
+          const c = Math.max(0, Math.min(1, a));
+          const seg = R * 2 * Math.atan2(Math.sqrt(c), Math.sqrt(1 - c));
+          if (Number.isFinite(seg) && seg >= 5 && seg < 500000) meters += seg;
         }
         const dStr = meters < 1000 ? `${Math.round(meters)} m` : `${(meters/1000).toFixed(2)} km`;
         distEl.textContent = `${validTr.length} pts · ${dStr}`;
