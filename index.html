@@ -148,9 +148,9 @@
       <div>
         <label>SYNC MODE</label>
         <select id="syncMode">
-          <option value="gdrive">Google Drive (Your Own Gmail — $0 BYOS)</option>
-          <option value="gist">GitHub Gist (No Server / No Cloudflare)</option>
-          <option value="server">Custom Server (Node.js / Cloudflare Worker)</option>
+          <option value="server">OpenPing Cloud (Email &amp; Password — Recommended)</option>
+          <option value="gdrive">Google Drive (Your Own Gmail Backup)</option>
+          <option value="gist">GitHub Gist (Advanced / Self-Host)</option>
         </select>
       </div>
 
@@ -175,8 +175,13 @@
       </div>
 
       <div id="serverWrap" style="display:none">
-        <label>CLOUDFLARE WORKER / SERVER URL</label>
-        <input id="endpoint" placeholder="https://openping-cloud.your-name.workers.dev" />
+        <details style="margin-bottom:6px;">
+          <summary style="cursor:pointer;font-size:11px;color:#94a3b8;">Custom server URL (advanced)</summary>
+          <div style="margin-top:6px;">
+            <label>CLOUDFLARE WORKER / SERVER URL</label>
+            <input id="endpoint" placeholder="https://openping-cloud.pmech1987.workers.dev" />
+          </div>
+        </details>
         <div class="row" style="margin-top:8px;">
           <input id="cloudEmailInput" type="email" autocomplete="email" placeholder="Email (you@gmail.com)" style="flex:1;" />
           <input id="cloudPassInput" type="password" autocomplete="current-password" placeholder="Password" style="flex:1;" />
@@ -320,7 +325,8 @@
       rememberTokenEl.checked = rememberSecrets;
       rememberTokenEl.onchange = () => setRememberSecrets(rememberTokenEl.checked);
     }
-    const savedMode = new URLSearchParams(location.search).get('gdriveSignIn') === '1' ? 'gdrive' : safeStorageGet('openping_sync_mode', 'gdrive');
+    const DEFAULT_CLOUD_ENDPOINT = 'https://openping-cloud.pmech1987.workers.dev';
+    const savedMode = new URLSearchParams(location.search).get('gdriveSignIn') === '1' ? 'gdrive' : safeStorageGet('openping_sync_mode', 'server');
     syncModeEl.value = savedMode;
     function formatBatteryBadge(pct) {
       if (typeof pct !== 'number' || !Number.isFinite(pct) || pct < 0 || pct > 100) return '--%';
@@ -332,7 +338,8 @@
       const gdw = document.getElementById('gdriveWrap');
       if (gdw) gdw.style.display = m === 'gdrive' ? 'block' : 'none';
       const tw = document.getElementById('tokenWrap');
-      if (tw) tw.style.display = m === 'gdrive' ? 'none' : '';
+      if (tw) tw.style.display = m === 'gist' ? '' : 'none';
+      if (m === 'server' && endpointEl && !endpointEl.value.trim()) endpointEl.value = DEFAULT_CLOUD_ENDPOINT;
       gistWrap.style.display = m === 'gist' ? 'block' : 'none';
       serverWrap.style.display = m === 'server' ? 'block' : 'none';
     }
