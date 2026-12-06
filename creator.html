@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="robots" content="noindex, nofollow, noai, noimageai" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>OpenPing — Private Creator Inbox</title>
+  <style>
+    body { background: #0b1120; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 20px 14px 48px; max-width: 780px; margin-inline: auto; }
+    h1 { margin: 0 0 6px; font-size: 22px; color: #38bdf8; }
+    .muted { color: #94a3b8; font-size: 13px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; margin-top: 14px; }
+    input, button, select { font: inherit; border-radius: 10px; }
+    input { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #334155; background: #0f172a; color: #f8fafc; margin-top: 8px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+    button { padding: 9px 14px; border: none; font-weight: 600; cursor: pointer; }
+    .btn-primary { background: #38bdf8; color: #082f49; }
+    .btn-ok { background: #22c55e; color: #052e16; }
+    .btn-ghost { background: #334155; color: #f8fafc; }
+    .btn-del { background: #7f1d1d; color: #fecaca; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; background: #0f172a; color: #38bdf8; }
+    .pill.resolved { background: #14532d; color: #bbf7d0; }
+    .msg { white-space: pre-wrap; margin: 10px 0 6px; line-height: 1.5; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <h1>OpenPing Creator Inbox</h1>
+  <div class="muted">Server-side protected with your Cloudflare Worker <code>CREATOR_ADMIN_KEY</code> secret (never stored in the app).</div>
+
+  <div class="card" id="unlockCard">
+    <label for="creatorKey" class="muted">CREATOR ADMIN KEY</label>
+    <input id="creatorKey" type="password" autocomplete="off" placeholder="Enter your CREATOR_ADMIN_KEY" />
+    <div class="row">
+      <button id="unlockBtn" class="btn-primary">Unlock Inbox</button>
+      <button id="lockBtn" class="btn-ghost" style="display:none;">Lock</button>
+      <span id="statusText" class="muted"></span>
+    </div>
+  </div>
+
+  <div id="inboxControls" class="row" style="display:none;margin-top:14px;">
+    <button id="filterOpenBtn" class="btn-primary">Open</button>
+    <button id="filterAllBtn" class="btn-ghost">All</button>
+    <button id="refreshBtn" class="btn-ghost">Refresh</button>
+    <span id="countText" class="muted"></span>
+  </div>
+
+  <div id="list"></div>
+
+  <script>
+    const API_BASE = 'https://openping-cloud.pmech1987.workers.dev';
+    let adminKey = '';
+    let allItems = [];
+    let filterMode = 'open';
+
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    async function loadInbox() {
+      const statusEl = document.getElementById('statusText');
+      statusEl.textContent = 'Loading...';
+      try {
+        const res = await fetch(`${API_BASE}/api/admin/feedback`, { headers: { 'X-Creator-Key': adminKey } });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          statusEl.textContent = data.error || `HTTP ${res.status}`;
+          return;
+        }
+        allItems = Array.isArray(data.items) ? data.items : [];
+        statusEl.textContent = 'Unlocked';
+        document.getElementById('lockBtn').style.display = 'inline-block';
+        document.getElementById('inboxControls').style.display = 'flex';
+        renderList();
+      } catch (err) {
+        statusEl.textContent = `Network error: ${err.message}`;
+      }
+    }
+
+    async function updateItem(id, payload) {
+      const res = await fetch(`${API_BASE}/api/admin/feedback/update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Creator-Key': adminKey },
+        body: JSON.stringify(Object.assign({ id }, payload))
+      });
+      if (res.ok) loadInbox();
+    }
+
+    function renderList() {
+      const listEl = document.getElementById('list');
+      const items = filterMode === 'open' ? allItems.filter((x) => x.status !== 'resolved') : allItems;
+      document.getElementById('countText').textContent = `${items.length} shown (${allItems.length} total)`;
+      if (!items.length) {
+        listEl.innerHTML = '<div class="card muted">No reports in this view.</div>';
+        return;
+      }
+      listEl.innerHTML = items.map((it) => {
+        const when = new Date(it.created_at || Date.now()).toLocaleString();
+        const isRes = it.status === 'resolved';
+        const contactLine = it.contact ? `<div class="muted">Contact: ${esc(it.contact)}</div>` : '';
+        return `<div class="card">
+          <div class="row" style="margin-top:0;justify-content:space-between;">
+            <div><span class="pill">${esc(it.category)}</span> <span class="pill ${isRes ? 'resolved' : ''}">${esc(it.status)}</span></div>
+            <span class="muted">${esc(it.platform)} ${esc(it.app_version)} &middot; ${esc(when)}</span>
+          </div>
+          <div class="msg">${esc(it.message)}</div>
+          ${contactLine}
+          <div class="row">
+            <button class="${isRes ? 'btn-ghost' : 'btn-ok'}" data-toggle="${esc(it.id)}" data-next="${isRes ? 'open' : 'resolved'}">${isRes ? 'Reopen' : 'Mark Resolved'}</button>
+            <button class="btn-del" data-del="${esc(it.id)}">Delete</button>
+          </div>
+        </div>`;
+      }).join('');
+      listEl.querySelectorAll('[data-toggle]').forEach((b) => {
+        b.onclick = () => updateItem(b.dataset.toggle, { status: b.dataset.next });
+      });
+      listEl.querySelectorAll('[data-del]').forEach((b) => {
+        b.onclick = () => { if (confirm('Delete this report permanently?')) updateItem(b.dataset.del, { delete: true }); };
+      });
+    }
+
+    document.getElementById('unlockBtn').onclick = () => {
+      adminKey = document.getElementById('creatorKey').value.trim();
+      if (!adminKey) { document.getElementById('statusText').textContent = 'Enter your creator key first.'; return; }
+      loadInbox();
+    };
+    document.getElementById('lockBtn').onclick = () => {
+      adminKey = '';
+      allItems = [];
+      document.getElementById('creatorKey').value = '';
+      document.getElementById('list').innerHTML = '';
+      document.getElementById('inboxControls').style.display = 'none';
+      document.getElementById('lockBtn').style.display = 'none';
+      document.getElementById('statusText').textContent = 'Locked';
+    };
+    document.getElementById('filterOpenBtn').onclick = () => { filterMode = 'open'; renderList(); };
+    document.getElementById('filterAllBtn').onclick = () => { filterMode = 'all'; renderList(); };
+    document.getElementById('refreshBtn').onclick = () => loadInbox();
+  </script>
+</body>
+</html>

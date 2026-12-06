@@ -1,8 +1,8 @@
 # Privacy Policy — OpenPing Tracker
 
-**Effective Date:** [Insert Date]
-**Developer / Maintainer:** [Your Name or Organization]
-**Contact:** [Your Contact Email]
+**Effective Date:** 2026-12-06
+**Maintainer:** OpenPing Project (`Pmech1987/OpenPing`)
+**Data Protection Alignment:** POPIA (South Africa) & GDPR principles (explicit consent, purpose limitation, 30-day automatic cloud expiry, 1-tap revocation & erasure)
 
 1. **Where your location goes.** OpenPing sends location only to the destination *you* choose: this phone only, your own private GitHub Gist (`openping-state.json` plus one `openping-dev-<device>.json` file per device), your own Google Drive app folder, or a server you (or someone you trust) run. The developer does not operate a server that receives your location.
 2. **Who can see it.** Everyone with access to that destination can see the locations stored there. Gist, Google Drive, the Node server and the KV worker are *single-household*: anyone holding the token or gist can see every room. The Cloudflare D1 backend has per-person accounts and only shares with other accounts that use the same long room code.

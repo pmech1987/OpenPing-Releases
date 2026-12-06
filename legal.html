@@ -2,28 +2,107 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="robots" content="noindex, nofollow, noai, noimageai" />
+  <meta name="robots" content="noai, noimageai" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0b1120" />
-  <title>OpenPing — Privacy & Terms</title>
+  <title>OpenPing — Privacy Policy &amp; Terms of Service</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%230b1120'/%3E%3Ccircle cx='96' cy='96' r='64' fill='none' stroke='%2338bdf8' stroke-width='8' opacity='0.35'/%3E%3Ccircle cx='96' cy='96' r='38' fill='none' stroke='%2338bdf8' stroke-width='8' opacity='0.65'/%3E%3Ccircle cx='96' cy='96' r='16' fill='%2338bdf8'/%3E%3C/svg%3E" />
   <style>
-    body { background: #0b1120; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; line-height: 1.6; max-width: 740px; margin: 0 auto; padding: 28px 18px; }
+    body { background: #0b1120; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; line-height: 1.65; max-width: 780px; margin: 0 auto; padding: 28px 18px 48px; }
     h1, h2 { color: #38bdf8; }
+    h2 { margin-top: 0; font-size: 18px; }
     a { color: #38bdf8; }
-    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px; margin-top: 16px; }
+    .meta { color: #94a3b8; font-size: 13px; margin-bottom: 18px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px 20px; margin-top: 16px; }
+    ul { padding-left: 20px; margin: 8px 0 0; }
+    li { margin-bottom: 6px; }
   </style>
 </head>
 <body>
-  <p><a href="./index.html">&larr; Back to Live Map</a></p>
-  <h1>OpenPing — Privacy &amp; Terms</h1>
+  <p><a href="./index.html">&larr; Back to OpenPing Web Dashboard</a></p>
+  <h1>OpenPing — Privacy Policy &amp; Terms of Service</h1>
+  <p class="meta">Effective Date: 2026-12-06 &middot; Application: OpenPing (Android App &amp; Web Dashboard) &middot; Support: <a href="#support">In-App &amp; Web Feedback Form</a></p>
+
   <div class="card">
-    <h2>Authorized &amp; Consensual Use Only</h2>
-    <p>OpenPing is self-hosted software intended solely for devices you own or mutual circles where all participants give explicit consent. A persistent visible Android notification and 1-tap Stop/Revoke control are always enforced. Covert tracking is prohibited.</p>
+    <h2>1. What OpenPing Does &amp; How It Works</h2>
+    <p><strong>OpenPing</strong> is a transparent, consensual phone-recovery and mutual partner/family location-sharing application for Android and the web. It helps you locate your own lost or stolen phone and optionally share live GPS locations equally with consenting partners or family members.</p>
+    <ul>
+      <li><strong>Phone Recovery:</strong> Records GPS fixes and route history (up to 500 points), supports fast 10-second Lost Mode updates, Remote Ring, and downloadable recovery reports.</li>
+      <li><strong>Mutual Circles:</strong> Partners or family members join the same Circle Code only after accepting an explicit consent screen. Both sides see each other equally and can tap <strong>Stop Sharing</strong> anytime.</li>
+      <li><strong>Always Transparent:</strong> Android always displays a persistent, visible status notification whenever location sharing is active, and every action is recorded in an on-device Transparency Audit Log.</li>
+    </ul>
   </div>
-  <div class="card">
-    <h2>Self-Hosted Privacy</h2>
-    <p>No central developer server stores your location. Data lives only on your phone, your private GitHub Secret Gist, your own hidden Google Drive <code>appDataFolder</code>, or your own Cloudflare D1 / Node.js server.</p>
+
+  <div class="card" id="privacy">
+    <h2>2. Privacy Policy &amp; Data Ownership</h2>
+    <p>OpenPing is built on data minimization and user ownership. We do <strong>not</strong> run advertising SDKs, sell personal data, or monetize location history.</p>
+    <ul>
+      <li><strong>Where Data Is Stored:</strong> You choose where your locations are saved: (a) <em>Just This Phone</em> (strictly local), (b) your own private <em>Google Drive</em> app folder, or (c) your <em>OpenPing Cloud</em> account (protected by email + salted PBKDF2 password hashing, with automatic 30-day trail expiry and a 500-point cap per device).</li>
+      <li><strong>Third-Party Map Services:</strong> When you view a map or look up a street name, your device requests public map tiles (OpenStreetMap / Esri / OpenFreeMap) or reverse-geocoding (Nominatim) directly under their respective privacy policies.</li>
+      <li><strong>Your Rights (POPIA &amp; GDPR):</strong> You may view, export (GPX/Report), pause, withdraw consent, or permanently delete your cloud account and stored trail data at any time in one tap.</li>
+    </ul>
   </div>
+
+  <div class="card" id="google-data">
+    <h2>3. Google User Data &amp; Google Drive (<code>drive.appdata</code>) Disclosure</h2>
+    <p>If you choose to connect your Google account, OpenPing requests only the single, non-sensitive scope <code>https://www.googleapis.com/auth/drive.appdata</code>.</p>
+    <ul>
+      <li><strong>Limited Access:</strong> OpenPing can <em>only</em> read and write its own private backup/sync files inside your hidden Google Drive application data folder (<code>appDataFolder</code>). OpenPing <strong>cannot</strong> view, list, modify, or delete any of your personal Google Drive documents, photos, or folders.</li>
+      <li><strong>How Data Is Used:</strong> Used exclusively to back up and restore your own OpenPing pins, route history, and settings across your own devices.</li>
+      <li><strong>Google API Limited Use Compliance:</strong> OpenPing's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements.</li>
+      <li><strong>Revoking Access:</strong> You can disconnect Google Drive inside OpenPing Settings or revoke access anytime at <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>.</li>
+    </ul>
+  </div>
+
+  <div class="card" id="terms">
+    <h2>4. Terms of Service</h2>
+    <ul>
+      <li><strong>Authorized &amp; Consensual Use Only:</strong> You may use OpenPing only on devices you personally own or in a Mutual Circle where every participant has given explicit, informed consent.</li>
+      <li><strong>Prohibited Conduct:</strong> Covert surveillance, stalking, harassment, or modifying the app to hide the active Android notification is strictly prohibited.</li>
+      <li><strong>No Warranty &amp; Emergency Notice:</strong> OpenPing is provided &ldquo;AS IS&rdquo; without warranty of any kind. GPS accuracy, battery life, and mobile network coverage can vary; OpenPing is not a substitute for official emergency services (such as 10111, 112, or 911).</li>
+    </ul>
+  </div>
+  <div class="card" id="support">
+    <h2>5. Support, Bug Reports &amp; Feedback</h2>
+    <p>Send a bug report, feature suggestion, or privacy request directly to the OpenPing maintainer without needing an email client or GitHub account:</p>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
+      <select id="fbCat" style="padding:9px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc;">
+        <option value="bug">Bug Report</option>
+        <option value="idea">Feature Idea</option>
+        <option value="review">Review / Feedback</option>
+        <option value="privacy">Privacy / Data Request</option>
+      </select>
+      <textarea id="fbMsg" rows="3" placeholder="Describe the issue or feedback..." style="padding:9px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc;font:inherit;"></textarea>
+      <input id="fbContact" placeholder="Optional: how we can reply to you" style="padding:9px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc;font:inherit;" />
+      <button id="fbSendBtn" style="padding:10px 14px;border:none;border-radius:8px;background:#38bdf8;color:#082f49;font-weight:700;cursor:pointer;">Send to OpenPing Support</button>
+      <div id="fbStatus" style="font-size:13px;color:#94a3b8;"></div>
+    </div>
+  </div>
+  <script>
+    document.getElementById('fbSendBtn').onclick = async () => {
+      const st = document.getElementById('fbStatus');
+      const message = document.getElementById('fbMsg').value.trim();
+      if (message.length < 4) { st.textContent = 'Please enter at least 4 characters.'; return; }
+      st.textContent = 'Sending...';
+      try {
+        const res = await fetch('https://openping-cloud.pmech1987.workers.dev/api/feedback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            category: document.getElementById('fbCat').value,
+            message,
+            contact: document.getElementById('fbContact').value.trim(),
+            platform: 'web'
+          })
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) { st.textContent = d.error || `Error HTTP ${res.status}`; return; }
+        document.getElementById('fbMsg').value = '';
+        st.textContent = 'Sent! Thank you for your feedback.';
+      } catch (e) {
+        st.textContent = 'Could not send right now — please try again.';
+      }
+    };
+  </script>
 </body>
 </html>
