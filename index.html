@@ -126,6 +126,14 @@
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
+  <div id="appAuthOverlay" style="display:none;position:fixed;inset:0;z-index:9999;background:#0b1220;color:#e2e8f0;align-items:center;justify-content:center;padding:24px;text-align:center;">
+    <div style="max-width:340px;width:100%;background:#111c30;border:1px solid #1e293b;border-radius:16px;padding:24px;">
+      <h2 style="margin:0 0 8px;font-size:20px;color:#f8fafc;">Connect Google Drive</h2>
+      <p id="appAuthStatus" style="margin:0 0 18px;font-size:13px;color:#94a3b8;">Sign in with your Gmail to connect OpenPing Backup &amp; Sync, then you'll return straight to the app.</p>
+      <button id="appAuthContinueBtn" style="width:100%;background:#ffffff;color:#0f172a;font-weight:700;padding:12px 16px;border-radius:10px;border:none;font-size:15px;cursor:pointer;">Continue with Google</button>
+      <button id="appAuthDismissBtn" style="width:100%;margin-top:10px;background:transparent;color:#94a3b8;border:1px solid #334155;padding:9px 14px;border-radius:10px;font-size:12px;cursor:pointer;">Open Web Dashboard Instead</button>
+    </div>
+  </div>
   <aside>
     <div>
       <h1>OpenPing <span class="pill">OpenFreeMap</span></h1>
@@ -147,13 +155,18 @@
       </div>
 
       <div id="gdriveWrap" style="display:none">
-        <label>GOOGLE OAUTH WEB CLIENT ID (FREE — NO BILLING)</label>
-        <input id="gdriveClientId" placeholder="123456789-abc.apps.googleusercontent.com" />
-        <div class="row" style="margin-top:8px;">
-          <button id="googleSignInBtn" style="flex:1;background:#ffffff;color:#0f172a;font-weight:700;">Sign in with Google (Drive)</button>
-          <button id="copyDriveTokenBtn" style="flex:0.6;background:#334155;color:#f8fafc;">Copy</button>
-          <button id="pairDriveAppBtn" style="flex:0.7;background:#0ea5e9;color:#082f49;">Open App</button>
-        </div>
+        <button id="googleSignInBtn" style="width:100%;background:#ffffff;color:#0f172a;font-weight:700;padding:11px 14px;">Sign in with Google</button>
+        <details style="margin-top:8px;">
+          <summary style="cursor:pointer;font-size:11px;color:#94a3b8;">Advanced Drive options</summary>
+          <div style="margin-top:8px;">
+            <label>CUSTOM OAUTH WEB CLIENT ID (OPTIONAL)</label>
+            <input id="gdriveClientId" placeholder="Using built-in OpenPing Client ID" />
+            <div class="row" style="margin-top:8px;">
+              <button id="copyDriveTokenBtn" style="flex:1;background:#334155;color:#f8fafc;">Copy Token</button>
+              <button id="pairDriveAppBtn" style="flex:1;background:#0ea5e9;color:#082f49;">Open App</button>
+            </div>
+          </div>
+        </details>
       </div>
 
       <div id="gistWrap">
@@ -189,7 +202,7 @@
           <label>ROOM CODE</label>
           <input id="room" placeholder="PAIR-4920" />
         </div>
-        <div style="flex:1.2">
+        <div id="tokenWrap" style="flex:1.2">
           <label>TOKEN (GIST / BEARER)</label>
           <input id="token" type="password" autocomplete="off" placeholder="Secret token" />
           <label style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11px;text-transform:none;letter-spacing:0;">
@@ -307,7 +320,7 @@
       rememberTokenEl.checked = rememberSecrets;
       rememberTokenEl.onchange = () => setRememberSecrets(rememberTokenEl.checked);
     }
-    const savedMode = new URLSearchParams(location.search).get('gdriveSignIn') === '1' ? 'gdrive' : safeStorageGet('openping_sync_mode', 'gist');
+    const savedMode = new URLSearchParams(location.search).get('gdriveSignIn') === '1' ? 'gdrive' : safeStorageGet('openping_sync_mode', 'gdrive');
     syncModeEl.value = savedMode;
     function formatBatteryBadge(pct) {
       if (typeof pct !== 'number' || !Number.isFinite(pct) || pct < 0 || pct > 100) return '--%';
@@ -318,6 +331,8 @@
       const m = syncModeEl.value;
       const gdw = document.getElementById('gdriveWrap');
       if (gdw) gdw.style.display = m === 'gdrive' ? 'block' : 'none';
+      const tw = document.getElementById('tokenWrap');
+      if (tw) tw.style.display = m === 'gdrive' ? 'none' : '';
       gistWrap.style.display = m === 'gist' ? 'block' : 'none';
       serverWrap.style.display = m === 'server' ? 'block' : 'none';
     }
@@ -1337,9 +1352,10 @@
 
 
 
+      const DEFAULT_GDRIVE_CLIENT_ID = '88366114013-7tfn3dv0fi4hremv1iu104jusqs1f0ih.apps.googleusercontent.com';
       const gdriveClientInput = document.getElementById('gdriveClientId');
       if (gdriveClientInput) {
-        gdriveClientInput.value = safeStorageGet('openping_gdrive_client_id', '');
+        gdriveClientInput.value = safeStorageGet('openping_gdrive_client_id', '') || DEFAULT_GDRIVE_CLIENT_ID;
         gdriveClientInput.onchange = () => safeStorageSet('openping_gdrive_client_id', gdriveClientInput.value.trim());
       }
 
@@ -1406,7 +1422,7 @@
       const gSignBtn = document.getElementById('googleSignInBtn');
       if (gSignBtn) {
         gSignBtn.onclick = () => {
-          const cid = gdriveClientInput.value.trim();
+          const cid = (gdriveClientInput && gdriveClientInput.value.trim()) || DEFAULT_GDRIVE_CLIENT_ID;
           if (!cid) { statusEl.textContent = 'Enter your free Google OAuth Web Client ID first (see GOOGLE_DRIVE_SETUP.md).'; return; }
           safeStorageSet('openping_gdrive_client_id', cid);
           if (!window.google || !google.accounts || !google.accounts.oauth2) {
@@ -1430,6 +1446,15 @@
           });
           tokenClient.requestAccessToken({ prompt: 'consent' });
         };
+      
+        if (new URLSearchParams(location.search).get('gdriveSignIn') === '1') {
+          const ov = document.getElementById('appAuthOverlay');
+          const cBtn = document.getElementById('appAuthContinueBtn');
+          const dBtn = document.getElementById('appAuthDismissBtn');
+          if (ov) ov.style.display = 'flex';
+          if (cBtn) cBtn.onclick = () => gSignBtn.click();
+          if (dBtn) dBtn.onclick = () => { if (ov) ov.style.display = 'none'; };
+        }
       }
 
       const copyDriveBtn = document.getElementById('copyDriveTokenBtn');
