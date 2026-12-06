@@ -1,9 +1,21 @@
 # Privacy Policy — OpenPing Tracker
 
-**Effective Date:** [Insert Date]  
-**Developer / Maintainer:** [Your Name or Organization]  
+**Effective Date:** [Insert Date]
+**Developer / Maintainer:** [Your Name or Organization]
 **Contact:** [Your Contact Email]
 
-1. **Zero Developer Servers:** OpenPing runs locally on your phone, via your own private GitHub Secret Gist (`openping-state.json`), or on your own self-hosted server. The developer never collects, views, stores, or sells your location data.
-2. **Third-Party Map Tiles & Geocoding:** Map tiles (Carto, OpenStreetMap, Esri, OpenTopoMap, OpenFreeMap) and optional Nominatim street lookups are requested directly by your device/browser under each provider's privacy policy.
-3. **Full Transparency:** While sharing is active, Android always shows an ongoing notification, records all actions in the Transparency Audit Log, and allows 1-tap Stop Sharing and normal uninstallation at any time.
+1. **Where your location goes.** OpenPing sends location only to the destination *you* choose: this phone only, your own private GitHub Gist (`openping-state.json` plus one `openping-dev-<device>.json` file per device), your own Google Drive app folder, or a server you (or someone you trust) run. The developer does not operate a server that receives your location.
+2. **Who can see it.** Everyone with access to that destination can see the locations stored there. Gist, Google Drive, the Node server and the KV worker are *single-household*: anyone holding the token or gist can see every room. The Cloudflare D1 backend has per-person accounts and only shares with other accounts that use the same long room code.
+3. **Retention.**
+   - D1 backend: trail points older than **30 days** are deleted automatically; each device keeps at most 500 points; sessions expire after 90 days.
+   - KV worker: a device's record expires after 30 days without a ping; each keeps up to 80 trail points.
+   - Gist / Drive: kept until you delete them (each device keeps up to 45 trail points).
+   - On the phone: up to 500 trail points plus the activity log, removed when you uninstall or clear app data. App data is excluded from Android cloud backup and device-to-device transfer.
+4. **Stopping and deleting.** Tapping **Revoke consent** stops sharing immediately *and* removes this phone's last location and trail from the shared backend. If removal fails (for example, no internet), the app tells you so. On the D1 backend you can delete your whole account and all its data.
+5. **Third parties your device contacts directly:**
+   - Map tiles: OpenStreetMap, OpenTopoMap, Esri, or a custom tile server you configure. They see the map area you are viewing.
+   - Place names: OpenStreetMap Nominatim receives your coordinates to look up a street name (at most once per minute per ~50 m of movement).
+   - Updates: GitHub, to check for and download app updates.
+   - Optional sign-in: Google (for Drive) and GitHub (for Gist), each under its own privacy policy.
+6. **Circle events.** "Safe Check-In" and "Need Help" send your device name, a short message and your last known place to the shared backend, where everyone in your circle can see them.
+7. **Transparency.** While sharing is active, Android shows an ongoing notification. Every action is recorded in the on-device Transparency Audit Log. You can stop sharing in one tap or uninstall at any time.

@@ -3,6 +3,7 @@
 <head>
   <meta name="robots" content="noindex, nofollow, noai, noimageai" />
   <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://accounts.google.com; img-src 'self' data: blob: https:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; worker-src 'self' blob:; child-src blob:; frame-src https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>OpenPing — Live OpenFreeMap Dashboard</title>
   <meta name="theme-color" content="#0b1120" />
@@ -164,8 +165,8 @@
         <label>CLOUDFLARE WORKER / SERVER URL</label>
         <input id="endpoint" placeholder="https://openping-cloud.your-name.workers.dev" />
         <div class="row" style="margin-top:8px;">
-          <input id="cloudEmailInput" type="email" placeholder="Email (you@gmail.com)" style="flex:1;" />
-          <input id="cloudPassInput" type="password" placeholder="Password" style="flex:1;" />
+          <input id="cloudEmailInput" type="email" autocomplete="email" placeholder="Email (you@gmail.com)" style="flex:1;" />
+          <input id="cloudPassInput" type="password" autocomplete="current-password" placeholder="Password" style="flex:1;" />
         </div>
         <div class="row" style="margin-top:6px;">
           <button id="webCloudSignUpBtn" style="flex:1;background:#22c55e;color:#052e16;">Create Account</button>
@@ -190,7 +191,11 @@
         </div>
         <div style="flex:1.2">
           <label>TOKEN (GIST / BEARER)</label>
-          <input id="token" type="password" placeholder="Secret token" />
+          <input id="token" type="password" autocomplete="off" placeholder="Secret token" />
+          <label style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11px;text-transform:none;letter-spacing:0;">
+            <input id="rememberToken" type="checkbox" style="width:auto;margin:0;" />
+            Keep me signed in on this device (not on shared computers)
+          </label>
         </div>
       </div>
 
@@ -273,20 +278,41 @@
     const customStyleWrap = document.getElementById('customStyleWrap');
     const customStyleInput = document.getElementById('customStyleUrl');
 
+    // Secrets (tokens) are kept in sessionStorage only, so they disappear when the tab closes and
+    // are not left on shared computers. Non-secret preferences stay in localStorage (persistent).
+    // The user can opt in to remembering the token on a personal device ("Keep me signed in").
+    const SECRET_KEYS = new Set(['openping_token']);
+    let rememberSecrets = false;
+    try { rememberSecrets = localStorage.getItem('openping_remember_token') === '1'; } catch {}
+    try { if (!rememberSecrets) localStorage.removeItem('openping_token'); } catch {}
+    function storeFor(k) { return SECRET_KEYS.has(k) && !rememberSecrets ? sessionStorage : localStorage; }
+    function setRememberSecrets(on) {
+      const tok = safeStorageGet('openping_token');
+      try { localStorage.removeItem('openping_token'); sessionStorage.removeItem('openping_token'); } catch {}
+      rememberSecrets = Boolean(on);
+      try { localStorage.setItem('openping_remember_token', rememberSecrets ? '1' : '0'); } catch {}
+      if (tok) safeStorageSet('openping_token', tok);
+    }
     function safeStorageGet(k, fallback = '') {
-      try { return localStorage.getItem(k) || fallback; } catch { return fallback; }
+      try { return storeFor(k).getItem(k) || fallback; } catch { return fallback; }
     }
     function safeStorageSet(k, v) {
-      try { localStorage.setItem(k, v); } catch {}
+      try { storeFor(k).setItem(k, v); } catch {}
     }
     function safeStorageRemove(k) {
-      try { localStorage.removeItem(k); } catch {}
+      try { storeFor(k).removeItem(k); } catch {}
+    }
+    const rememberTokenEl = document.getElementById('rememberToken');
+    if (rememberTokenEl) {
+      rememberTokenEl.checked = rememberSecrets;
+      rememberTokenEl.onchange = () => setRememberSecrets(rememberTokenEl.checked);
     }
     const savedMode = new URLSearchParams(location.search).get('gdriveSignIn') === '1' ? 'gdrive' : safeStorageGet('openping_sync_mode', 'gist');
     syncModeEl.value = savedMode;
     function formatBatteryBadge(pct) {
-      if (typeof pct !== 'number' || pct < 0) return '--%';
-      return pct <= 15 ? `LOW ${pct}%` : `${pct}%`;
+      if (typeof pct !== 'number' || !Number.isFinite(pct) || pct < 0 || pct > 100) return '--%';
+      const rounded = Math.round(pct);
+      return rounded <= 15 ? `LOW ${rounded}%` : `${rounded}%`;
     }
     function updateSyncModeUI() {
       const m = syncModeEl.value;
@@ -346,6 +372,11 @@
     let pollTimer = null;
     let hasCentered = false;
 
+    // Same canonical room-code form as the app and every backend.
+    function normRoomWeb(raw) {
+      return String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32) || 'PAIR-4920';
+    }
+
     function baseUrl() {
       const first = (endpointEl.value || '').split(',')[0].trim().replace(/\/+$/, '');
       if (!first) return '';
@@ -392,15 +423,47 @@
       const rawContent = gist.files?.['openping-state.json']?.content || '{"rooms":{}}';
       let root = { rooms: {} };
       try { root = JSON.parse(rawContent) || { rooms: {} }; } catch { root = { rooms: {} }; }
-      const room = root.rooms?.[roomCode] || { roomCode, lostMode: false, devices: {}, audit: [] };
+      if (!root || typeof root !== 'object' || Array.isArray(root)) root = { rooms: {} };
+      if (!root.rooms || typeof root.rooms !== 'object') root.rooms = {};
+      // v118: each device writes its own "openping-dev-<id>.json" file so concurrent pings never
+      // overwrite each other. Merge them over legacy entries in the main file.
+      for (const [name, file] of Object.entries(gist.files || {})) {
+        if (!name.startsWith(GIST_DEVICE_PREFIX) || !file || file.truncated) continue;
+        let w;
+        try { w = JSON.parse(file.content || ''); } catch { continue; }
+        const rc = String(w?.roomCode || '').trim().toUpperCase();
+        const dev = w?.device;
+        const id = String(dev?.deviceId || '');
+        if (!rc || !id || ['__proto__', 'constructor', 'prototype'].includes(id) || ['__proto__', 'constructor', 'prototype'].includes(rc)) continue;
+        if (!Object.prototype.hasOwnProperty.call(root.rooms, rc)) root.rooms[rc] = { roomCode: rc, lostMode: false, devices: {}, audit: [] };
+        root.rooms[rc].devices = root.rooms[rc].devices || {};
+        root.rooms[rc].devices[id] = Object.assign({}, dev, { _fromDeviceFile: true });
+      }
+      const room = root.rooms[roomCode] || { roomCode, lostMode: false, devices: {}, audit: [] };
       return { root, room };
+    }
+
+    const GIST_DEVICE_PREFIX = 'openping-dev-';
+    function gistDeviceFileName(id) {
+      const safe = String(id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'unknown';
+      return `${GIST_DEVICE_PREFIX}${safe}.json`;
+    }
+    // Main-file content without device entries that live in their own files.
+    function gistMainContent(root) {
+      const copy = JSON.parse(JSON.stringify(root));
+      for (const room of Object.values(copy.rooms || {})) {
+        for (const [id, dev] of Object.entries(room.devices || {})) {
+          if (dev && dev._fromDeviceFile) delete room.devices[id];
+        }
+      }
+      return JSON.stringify(copy, null, 2);
     }
 
     async function syncStatus() {
       if (isSyncing) return;
       isSyncing = true;
       const mode = syncModeEl.value;
-      const roomCode = (roomEl.value.trim() || 'PAIR-4920').toUpperCase();
+      const roomCode = normRoomWeb(roomEl.value);
       const token = tokenEl.value.trim();
 
       safeStorageSet('openping_room', roomCode);
@@ -450,6 +513,8 @@
     }
 
     function renderDevices(devices) {
+      // Shared Gist/Drive files can contain anything; never let a malformed entry break the dashboard.
+      devices = Array.isArray(devices) ? devices.filter((d) => d && typeof d === 'object') : [];
       if (typeof renderRouteTimeline === 'function') renderRouteTimeline(devices);
       countEl.textContent = `${devices.length} device${devices.length === 1 ? '' : 's'}`;
       if (!devices.length) {
@@ -462,11 +527,12 @@
         if (!activeIds.has(id)) {
           try { markers[id].remove(); } catch {}
           delete markers[id];
-          const accSrc = `acc-${id}`;
           try {
             if (map.isStyleLoaded()) {
-              if (map.getLayer(accSrc)) map.removeLayer(accSrc);
-              if (map.getSource(accSrc)) map.removeSource(accSrc);
+              for (const srcId of [`acc-${id}`, `trail-${id}`]) {
+                if (map.getLayer(srcId)) map.removeLayer(srcId);
+                if (map.getSource(srcId)) map.removeSource(srcId);
+              }
             }
           } catch {}
         }
@@ -479,7 +545,7 @@
         const card = document.createElement('div');
         card.className = 'device-card';
         const agoSec = Math.max(0, Math.round((Date.now() - (dev.timestamp || dev.lastSeen || Date.now())) / 1000));
-        const agoLabel = agoSec < 10 ? 'Just now' : agoSec < 60 ? `${agoSec}s ago` : agoSec < 3600 ? `${Math.round(agoSec / 60)}m ago` : `${Math.round(agoSec / 3600)}h ago`;
+        const agoLabel = agoSec < 10 ? 'Just now' : agoSec < 60 ? `${agoSec}s ago` : agoSec < 3600 ? `${Math.round(agoSec / 60)}m ago` : agoSec < 172800 ? `${Math.round(agoSec / 3600)}h ago` : `${Math.round(agoSec / 86400)} days ago`;
         const staleBadge = agoSec > 600 ? '<span class="pill" style="background:#7f1d1d;color:#fecaca;">OFFLINE</span>' : `<span class="pill">${dev.directBoot ? 'DIRECT BOOT' : 'STANDARD'}</span>`;
         const coordText = hasCoords ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : 'Awaiting GPS fix';
         const navLinks = hasCoords
@@ -490,12 +556,33 @@
             <strong>${escapeHtml(dev.deviceName || dev.deviceId)}</strong>
             ${staleBadge}
           </div>
-          <div class="mono">${coordText} (±${Math.round(dev.accuracy ?? dev.accuracyMeters ?? 0)}m)</div>
+          <div class="mono">${coordText} (±${Number.isFinite(Number(dev.accuracy ?? dev.accuracyMeters)) && Number(dev.accuracy ?? dev.accuracyMeters) >= 0 ? Math.round(Number(dev.accuracy ?? dev.accuracyMeters)) : 0}m)</div>
           <div class="muted">Battery ${formatBatteryBadge(dev.batteryPct)} · ${escapeHtml(dev.provider || 'gps')} · ${agoLabel}</div>
           ${navLinks}
         `;
         if (hasCoords) {
           card.onclick = () => map.flyTo({ center: [lng, lat], zoom: 16 });
+        }
+        // D1 accounts: ring just this phone (the old Ring button rang every phone on the account).
+        if (dev.ownedByMe === true && syncModeEl.value === 'server') {
+          const ringBtn = document.createElement('button');
+          ringBtn.textContent = dev.ringPending ? 'Ring queued…' : 'Ring this phone';
+          ringBtn.style.cssText = 'margin-top:6px;padding:4px 10px;font-size:12px;width:auto;';
+          ringBtn.onclick = async (ev) => {
+            ev.stopPropagation();
+            const tok = tokenEl.value.trim();
+            if (!baseUrl() || !tok) { statusEl.textContent = 'Sign in first to ring a phone.'; return; }
+            try {
+              const r = await fetchWithTimeout(`${baseUrl()}/api/ring`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ deviceId: dev.deviceId })
+              });
+              statusEl.textContent = r.ok ? `Ring queued for ${dev.deviceName || dev.deviceId} (rings at its next check-in).` : `Ring error HTTP ${r.status}`;
+              if (r.ok) ringBtn.textContent = 'Ring queued…';
+            } catch (err) { statusEl.textContent = `Ring error: ${err.message}`; }
+          };
+          card.appendChild(ringBtn);
         }
         devicesEl.appendChild(card);
 
@@ -555,13 +642,18 @@
         }
       });
 
-      if (!hasCentered && devices.length > 0) {
+      const firstWithFix = devices.find((d) => {
+        const la = Number(d.lat), ln = Number(d.lng);
+        return Number.isFinite(la) && Number.isFinite(ln) && la >= -90 && la <= 90 && ln >= -180 && ln <= 180;
+      });
+      if (!hasCentered && firstWithFix) {
         hasCentered = true;
-        map.flyTo({ center: [devices[0].lng, devices[0].lat], zoom: 15 });
+        map.flyTo({ center: [Number(firstWithFix.lng), Number(firstWithFix.lat)], zoom: 15 });
       }
     }
 
     function renderAudit(audit) {
+      audit = Array.isArray(audit) ? audit.filter((ev) => ev && typeof ev === 'object') : [];
       if (!audit.length) {
         auditEl.innerHTML = '<div class="muted">No Lost Mode or revocation events yet.</div>';
         return;
@@ -581,12 +673,12 @@
     document.getElementById('connectBtn').onclick = () => {
       syncStatus();
       if (pollTimer) clearInterval(pollTimer);
-      pollTimer = setInterval(syncStatus, 6000);
+      pollTimer = setInterval(() => { if (!document.hidden) syncStatus(); }, 6000);
     };
 
     lostBtn.onclick = async () => {
       const mode = syncModeEl.value;
-      const roomCode = (roomEl.value.trim() || 'PAIR-4920').toUpperCase();
+      const roomCode = normRoomWeb(roomEl.value);
       const token = tokenEl.value.trim();
       const next = !currentLostMode;
       try {
@@ -613,7 +705,7 @@
               Authorization: `Bearer ${token}`,
               'Content-Type': 'application/json'
             },
-            body: JSON.stringify({ files: { 'openping-state.json': { content: JSON.stringify(root, null, 2) } } })
+            body: JSON.stringify({ files: { 'openping-state.json': { content: gistMainContent(root) } } })
           });
           if (!res.ok) throw new Error(`GitHub PATCH HTTP ${res.status}`);
         } else {
@@ -677,13 +769,30 @@
         try { if (screenWakeLock) { screenWakeLock.release(); screenWakeLock = null; } } catch {}
       }
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && browserWatchId !== null) acquireBrowserWakeLock();
+        if (document.visibilityState === 'visible') {
+          if (browserWatchId !== null) acquireBrowserWakeLock();
+          if (pollTimer) {
+            if (syncModeEl.value === 'gdrive') syncGoogleDriveNow();
+            else syncStatus();
+          }
+        }
       });
       let lastBrowserPushMs = 0;
-      let browserDeviceId = safeStorageGet('openping_web_dev_id') || ('web-' + Math.random().toString(36).slice(2, 8));
+      // Device ids are global (D1) and name per-device Gist/Drive files, so use a CSPRNG id, not 6 Math.random chars.
+      const newWebId = () => {
+        try { return 'web-' + crypto.randomUUID().replace(/-/g, '').slice(0, 20); } catch {}
+        const b = crypto.getRandomValues(new Uint8Array(10));
+        return 'web-' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+      };
+      let browserDeviceId = safeStorageGet('openping_web_dev_id') || newWebId();
       safeStorageSet('openping_web_dev_id', browserDeviceId);
       let browserDeviceName = safeStorageGet('openping_web_dev_name', 'Web Browser');
       let pendingInvite = null;
+
+      function tokenIsPersonal() {
+        const t = tokenEl.value.trim();
+        return syncModeEl.value === 'gdrive' || (syncModeEl.value === 'server' && /^[0-9a-f]{64}$/.test(t));
+      }
 
       function encodeInvite(obj) {
         const bytes = new TextEncoder().encode(JSON.stringify(obj));
@@ -714,7 +823,7 @@
         if (now - lastBrowserPushMs < 12000) return;
         lastBrowserPushMs = now;
         const mode = syncModeEl.value;
-        const roomCode = (roomEl.value.trim() || 'PAIR-4920').toUpperCase();
+        const roomCode = normRoomWeb(roomEl.value);
         const token = tokenEl.value.trim();
         const fix = {
           lat: Number(pos.coords.latitude.toFixed(6)),
@@ -742,12 +851,13 @@
             existing.accuracyMeters = fix.accuracyMeters;
             existing.latest = fix;
             existing.trail = (existing.trail || []).concat([fix]).slice(-120);
-            room.devices[browserDeviceId] = existing;
-            root.rooms[roomCode] = room;
+            delete existing._fromDeviceFile;
+            existing.deviceId = browserDeviceId;
+            // Write only this browser's own file (no read-modify-write race with phones).
             const gRes = await fetchWithTimeout(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
               method: 'PATCH',
               headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ files: { 'openping-state.json': { content: JSON.stringify(root, null, 2) } } })
+              body: JSON.stringify({ files: { [gistDeviceFileName(browserDeviceId)]: { content: JSON.stringify({ roomCode, device: existing }) } } })
             });
             if (!gRes.ok) throw new Error(`GitHub HTTP ${gRes.status}`);
           } else {
@@ -772,6 +882,8 @@
           statusEl.textContent = 'Geolocation is not supported in this browser.';
           return;
         }
+        // Starting twice used to leak a second watch that Stop never cleared (tracking continued).
+        if (browserWatchId !== null) navigator.geolocation.clearWatch(browserWatchId);
         browserShareBtn.textContent = 'Stop Sharing Location';
         browserShareBtn.style.background = '#ef4444';
         browserShareBtn.style.color = '#fff';
@@ -794,6 +906,36 @@
         browserShareBtn.style.background = '#334155';
         browserShareBtn.style.color = '#f8fafc';
         statusEl.textContent = 'Stopped sharing location from this browser.';
+        removeBrowserFromBackend();
+      }
+
+      // Stopping must also remove this browser's last position, or partners keep seeing it.
+      async function removeBrowserFromBackend() {
+        const mode = syncModeEl.value;
+        const token = tokenEl.value.trim();
+        try {
+          if (mode === 'gist') {
+            const gistId = gistIdEl.value.trim();
+            if (!gistId || !token) return;
+            const r = await fetchWithTimeout(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+              method: 'PATCH',
+              headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ files: { [gistDeviceFileName(browserDeviceId)]: null } })
+            });
+            statusEl.textContent = (r.ok || r.status === 422) ? 'Stopped sharing and removed this browser from the map.' : `Stopped sharing, but removal failed (HTTP ${r.status}).`;
+          } else if (mode === 'server') {
+            const base = baseUrl();
+            if (!base) return;
+            const r = await fetchWithTimeout(`${base}/api/revoke`, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ roomCode: normRoomWeb(roomEl.value), deviceId: browserDeviceId })
+            });
+            statusEl.textContent = r.ok ? 'Stopped sharing and removed this browser from the map.' : `Stopped sharing, but removal failed (HTTP ${r.status}).`;
+          }
+        } catch (err) {
+          statusEl.textContent = `Stopped sharing, but removal failed: ${err.message}`;
+        }
       }
 
       browserShareBtn.onclick = () => {
@@ -810,8 +952,10 @@
           mode: syncModeEl.value,
           gist: gistIdEl.value.trim(),
           endpoint: endpointEl.value.trim(),
-          room: (roomEl.value.trim() || 'PAIR-4920').toUpperCase(),
-          token: tokenEl.value.trim(),
+          room: normRoomWeb(roomEl.value),
+          // Never share a personal credential: a D1 session (64 hex chars) or Google token would hand the
+          // partner full control of this account. Partners sign in to their own account instead.
+          token: tokenIsPersonal() ? '' : tokenEl.value.trim(),
           from: browserDeviceName,
           exp: Date.now() + 86400000
         };
@@ -830,13 +974,44 @@
         }
       };
 
+      // The invite text (sender name, room) is chosen by whoever made the link, so the popup must show
+      // where location will actually be SENT. Returns null for disguised/invalid destinations.
+      function describeInviteDestination(inv) {
+        if (inv.mode === 'gdrive') return { label: 'your own Google Drive', warn: '' };
+        if (inv.mode !== 'server') return { label: inv.gist ? `GitHub Gist ${String(inv.gist).slice(0, 12)}…` : 'GitHub Gist', warn: '' };
+        const parts = String(inv.endpoint || '').split(',').map((x) => x.trim()).filter(Boolean);
+        if (!parts.length) return null;
+        const hosts = [];
+        let warn = '';
+        for (const raw of parts) {
+          let u;
+          try { u = new URL(raw); } catch { return null; }
+          if (u.username || u.password) return null; // https://trusted@evil.com style disguise
+          if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+          if (u.protocol === 'http:') warn = ' (UNENCRYPTED http://)';
+          hosts.push(u.host);
+        }
+        return { label: hosts.join(', '), warn };
+      }
+
       function checkHashInvite() {
         const hash = location.hash || '';
         if (!hash.startsWith('#invite=')) return;
         try {
           pendingInvite = decodeInvite(hash.slice('#invite='.length));
-          const who = pendingInvite.from || 'Someone';
-          const room = pendingInvite.room || 'PAIR-4920';
+          if (!pendingInvite || typeof pendingInvite !== 'object') throw new Error('bad invite');
+          const who = String(pendingInvite.from || 'Someone').replace(/[\u0000-\u001f]/g, '').slice(0, 40);
+          const room = String(pendingInvite.room || 'PAIR-4920').slice(0, 32);
+          const dest = describeInviteDestination(pendingInvite);
+          if (!dest) {
+            pendingInvite = null;
+            inviteSummary.textContent = 'This invite link was blocked: its server address is invalid or disguised. Nothing was changed.';
+            acceptBrowserBtn.style.display = 'none';
+            openAppBtn.style.display = 'none';
+            inviteModal.style.display = 'flex';
+            history.replaceState(null, '', location.pathname);
+            return;
+          }
           if (pendingInvite.exp && Date.now() > Number(pendingInvite.exp)) {
             inviteSummary.textContent = `This invite link from ${who} expired after 24 hours. Ask them to tap Share Invite Link for a fresh one.`;
             acceptBrowserBtn.style.display = 'none';
@@ -846,7 +1021,8 @@
           }
           acceptBrowserBtn.style.display = 'block';
           openAppBtn.style.display = 'block';
-          inviteSummary.textContent = `${who} invited you to join Mutual Circle ${room} (valid for 24h).`;
+          inviteSummary.textContent = `"${who}" invited you to join Mutual Circle ${room} (valid for 24h). ` +
+            `Accepting will send this browser's location to: ${dest.label}${dest.warn}. Only accept if you know and trust the sender.`;
           inviteMyName.value = browserDeviceName;
           inviteModal.style.display = 'flex';
         } catch {}
@@ -888,7 +1064,7 @@
 
       document.getElementById('webCheckInBtn').onclick = async () => {
         const mode = syncModeEl.value;
-        const roomCode = (roomEl.value.trim() || 'PAIR-4920').toUpperCase();
+        const roomCode = normRoomWeb(roomEl.value);
         const token = tokenEl.value.trim();
         if (mode !== 'gist') { statusEl.textContent = 'Safe Check-In logged locally.'; return; }
         const gistId = gistIdEl.value.trim();
@@ -905,11 +1081,12 @@
           });
           room.audit = room.audit.slice(0, 40);
           root.rooms[roomCode] = room;
-          await fetchWithTimeout(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+          const ciRes = await fetchWithTimeout(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
             method: 'PATCH',
             headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ files: { 'openping-state.json': { content: JSON.stringify(root, null, 2) } } })
+            body: JSON.stringify({ files: { 'openping-state.json': { content: gistMainContent(root) } } })
           });
+          if (!ciRes.ok) throw new Error(`GitHub HTTP ${ciRes.status}`);
           statusEl.textContent = 'Safe Check-In posted to room!';
           syncStatus();
         } catch (err) {
@@ -919,14 +1096,18 @@
 
       document.getElementById('webDirectionsBtn').onclick = async () => {
         try {
-          const gistId = gistIdEl.value.trim(), token = tokenEl.value.trim();
-          const roomCode = (roomEl.value.trim() || 'PAIR-4920').toUpperCase();
-          if (!gistId || !token) { statusEl.textContent = 'Connect first to open directions.'; return; }
-          const { room } = await readGistRoom(gistId, token, roomCode);
-          const devs = Object.values(room.devices || {}).filter((d) => Number.isFinite(d.lat) && Number.isFinite(d.lng));
-          if (!devs.length) { statusEl.textContent = 'No coordinates available yet.'; return; }
-          const target = devs.sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0))[0];
-          window.open(`https://www.openstreetmap.org/directions?to=${target.lat}%2C${target.lng}`, '_blank', 'noopener');
+          let devs = (lastRenderedDevices || []).filter((d) => Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng)));
+          if (!devs.length && syncModeEl.value === 'gist') {
+            const gistId = gistIdEl.value.trim(), token = tokenEl.value.trim();
+            const roomCode = normRoomWeb(roomEl.value);
+            if (gistId && token) {
+              const { room } = await readGistRoom(gistId, token, roomCode);
+              devs = Object.values(room.devices || {}).filter((d) => Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng)));
+            }
+          }
+          if (!devs.length) { statusEl.textContent = 'Connect and sync first to open directions.'; return; }
+          const target = devs.slice().sort((a, b) => (b.lastSeen || b.timestamp || 0) - (a.lastSeen || a.timestamp || 0))[0];
+          window.open(`https://www.google.com/maps/dir/?api=1&destination=${target.lat},${target.lng}`, '_blank', 'noopener');
         } catch (err) {
           statusEl.textContent = `Directions error: ${err.message}`;
         }
@@ -934,11 +1115,16 @@
 
       document.getElementById('exportGpxBtn').onclick = async () => {
         try {
-          const gistId = gistIdEl.value.trim(), token = tokenEl.value.trim();
-          const roomCode = (roomEl.value.trim() || 'PAIR-4920').toUpperCase();
-          if (!gistId || !token) { statusEl.textContent = 'Connect a Gist first to export GPX.'; return; }
-          const { room } = await readGistRoom(gistId, token, roomCode);
-          const devs = Object.values(room.devices || {});
+          const roomCode = normRoomWeb(roomEl.value);
+          let devs = Array.isArray(lastRenderedDevices) && lastRenderedDevices.length ? lastRenderedDevices : [];
+          if (!devs.length && syncModeEl.value === 'gist') {
+            const gistId = gistIdEl.value.trim(), token = tokenEl.value.trim();
+            if (gistId && token) {
+              const { room } = await readGistRoom(gistId, token, roomCode);
+              devs = Object.values(room.devices || {});
+            }
+          }
+          if (!devs.length) { statusEl.textContent = 'Connect and sync first to export GPX.'; return; }
           const pts = [];
           devs.forEach((d) => (d.trail || []).forEach((p) => {
             if (Number.isFinite(p.lat) && Number.isFinite(p.lng)) {
@@ -963,8 +1149,8 @@
         const base = baseUrl();
         const email = document.getElementById('cloudEmailInput').value.trim();
         const password = document.getElementById('cloudPassInput').value;
-        if (!base || !email || password.length < 6) {
-          statusEl.textContent = 'Enter your Worker URL, valid email, and 6+ char password.';
+        if (!base || !email || (isRegister ? password.length < 8 : !password)) {
+          statusEl.textContent = 'Enter your Worker URL, valid email, and 8+ char password.';
           return;
         }
         try {
@@ -1028,11 +1214,11 @@
           if (rStr === null) return;
           try {
             if (rStr.trim() === '') {
-              await fetchWithTimeout(`${base}/api/geofence/clear`, { method: 'POST', headers: { Authorization: `Bearer ${tok}` } });
-              statusEl.textContent = 'Safe Zone cleared.';
+              const clrRes = await fetchWithTimeout(`${base}/api/geofence/clear`, { method: 'POST', headers: { Authorization: `Bearer ${tok}` } });
+              statusEl.textContent = clrRes.ok ? 'Safe Zone cleared.' : `Clear Safe Zone failed (HTTP ${clrRes.status})`;
               return;
             }
-            const stRes = await fetchWithTimeout(`${base}/api/status`, { headers: { Authorization: `Bearer ${tok}` } });
+            const stRes = await fetchWithTimeout(`${base}/api/status?trail=1`, { headers: { Authorization: `Bearer ${tok}` } });
             const st = await safeResJson(stRes);
             const dev = (st.devices || []).find((d) => Number.isFinite(d.lat) && Number.isFinite(d.lng));
             if (!dev) { statusEl.textContent = 'Waiting for first GPS fix before setting Safe Zone.'; return; }
@@ -1049,40 +1235,50 @@
 
 
       const cloudAlertEl = document.getElementById('cloudAlertBanner');
+      let isAlertRefreshing = false;
       async function refreshCloudAlerts() {
+        if (document.hidden || isAlertRefreshing) return;
         if (syncModeEl.value !== 'server') { if (cloudAlertEl) cloudAlertEl.style.display = 'none'; return; }
         const base = baseUrl(), tok = tokenEl.value.trim();
         if (!base || !tok || !cloudAlertEl) return;
+        isAlertRefreshing = true;
         try {
-          const res = await fetchWithTimeout(`${base}/api/status`, { headers: { Authorization: `Bearer ${tok}` } });
+          const res = await fetchWithTimeout(`${base}/api/status?trail=1`, { headers: { Authorization: `Bearer ${tok}` } });
           if (!res.ok) return;
           const st = await safeResJson(res);
           const alerts = [];
           (st.devices || []).forEach((d) => {
             if (d.insideGeofence === false) alerts.push(`${d.deviceName}: OUTSIDE SAFE ZONE`);
-            if (Number.isFinite(d.batteryPct) && d.batteryPct <= 15) alerts.push(`${d.deviceName}: LOW BATTERY (${d.batteryPct}%)`);
+            if (Number.isFinite(d.batteryPct) && d.batteryPct >= 0 && d.batteryPct <= 15) alerts.push(`${d.deviceName}: LOW BATTERY (${d.batteryPct}%)`);
           });
           cloudAlertEl.style.display = alerts.length ? 'block' : 'none';
           cloudAlertEl.textContent = alerts.length ? 'ALERT: ' + alerts.join('  •  ') : '';
-        } catch {}
+        } catch {} finally {
+          isAlertRefreshing = false;
+        }
       }
-      setInterval(refreshCloudAlerts, 8000);
+      // Alerts don't need 8s polling of every trail; skip hidden tabs to save D1 reads and battery.
+      setInterval(() => { if (!document.hidden) refreshCloudAlerts(); }, 30000);
 
       document.getElementById('webCloudChangePwBtn').onclick = async () => {
         const base = baseUrl(), tok = tokenEl.value.trim();
         if (!base || !tok) { statusEl.textContent = 'Sign in first to change password.'; return; }
-        const np = prompt('Enter your new password (6+ characters):');
-        if (!np || np.length < 6) return;
+        const cp = prompt('Enter your CURRENT password:');
+        if (!cp) return;
+        const np = prompt('Enter your new password (8+ characters):');
+        if (!np || np.length < 8) return;
         try {
           const res = await fetchWithTimeout(`${base}/api/auth/change-password`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
-            body: JSON.stringify({ newPassword: np })
+            body: JSON.stringify({ currentPassword: cp, newPassword: np })
           });
           const data = await safeResJson(res);
           if (!res.ok) { statusEl.textContent = data.error || `HTTP ${res.status}`; return; }
-          tokenEl.value = data.token;
-          safeStorageSet('openping_token', data.token);
+          if (data.token) {
+            tokenEl.value = data.token;
+            safeStorageSet('openping_token', data.token);
+          }
           statusEl.textContent = 'Password updated and other sessions revoked!';
         } catch (err) { statusEl.textContent = `Password error: ${err.message}`; }
       };
@@ -1116,20 +1312,26 @@
         }
         const tr = primary.trail;
         let meters = 0;
-        const validTr = tr.filter((p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)));
+        const validTr = tr.filter((p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)) && Math.abs(Number(p.lat)) <= 90 && Math.abs(Number(p.lng)) <= 180);
         for (let i = 1; i < validTr.length; i++) {
           const R = 6371000;
-          const dLat = (tr[i].lat - tr[i-1].lat) * Math.PI / 180;
-          const dLng = (tr[i].lng - tr[i-1].lng) * Math.PI / 180;
-          const a = Math.sin(dLat/2)**2 + Math.cos(tr[i-1].lat*Math.PI/180)*Math.cos(tr[i].lat*Math.PI/180)*Math.sin(dLng/2)**2;
+          const prevLat = Number(validTr[i - 1].lat), prevLng = Number(validTr[i - 1].lng);
+          const curLat = Number(validTr[i].lat), curLng = Number(validTr[i].lng);
+          const dLat = (curLat - prevLat) * Math.PI / 180;
+          const dLng = (curLng - prevLng) * Math.PI / 180;
+          const a = Math.sin(dLat/2)**2 + Math.cos(prevLat*Math.PI/180)*Math.cos(curLat*Math.PI/180)*Math.sin(dLng/2)**2;
           const c = Math.max(0, Math.min(1, a)); meters += R * 2 * Math.atan2(Math.sqrt(c), Math.sqrt(1 - c));
         }
         const dStr = meters < 1000 ? `${Math.round(meters)} m` : `${(meters/1000).toFixed(2)} km`;
-        distEl.textContent = `${tr.length} pts · ${dStr}`;
-        listEl.innerHTML = tr.slice().reverse().slice(0, 25).map((p) => {
+        distEl.textContent = `${validTr.length} pts · ${dStr}`;
+        listEl.innerHTML = validTr.slice().reverse().slice(0, 25).map((p) => {
+          const pLat = Number(p.lat), pLng = Number(p.lng);
           const t = new Date(p.timestamp || Date.now()).toLocaleTimeString();
-          const link = `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lng}#map=17/${p.lat}/${p.lng}`;
-          return `<div style="padding:4px 0;border-bottom:1px solid #1e293b;"><b>${t}</b> · <a href="${link}" target="_blank" rel="noopener" style="color:#38bdf8;">${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}</a> (±${Math.round(p.accuracyMeters || p.accuracy || 0)}m · ${p.batteryPct ?? '?'}%)</div>`;
+          const link = `https://www.openstreetmap.org/?mlat=${pLat}&mlon=${pLng}#map=17/${pLat}/${pLng}`;
+          const rawAcc = Number(p.accuracyMeters ?? p.accuracy);
+          const accVal = Number.isFinite(rawAcc) && rawAcc >= 0 ? Math.round(rawAcc) : 0;
+          const batStr = formatBatteryBadge(typeof p.batteryPct === 'number' ? p.batteryPct : Number(p.batteryPct));
+          return `<div style="padding:4px 0;border-bottom:1px solid #1e293b;"><b>${escapeHtml(t)}</b> · <a href="${link}" target="_blank" rel="noopener" style="color:#38bdf8;">${pLat.toFixed(5)}, ${pLng.toFixed(5)}</a> (±${accVal}m · ${batStr})</div>`;
         }).join('');
       }
 
@@ -1141,27 +1343,48 @@
         gdriveClientInput.onchange = () => safeStorageSet('openping_gdrive_client_id', gdriveClientInput.value.trim());
       }
 
+      // v118: each device writes its own "openping-dev-<id>.json" file in the app folder; the OLDEST
+      // "openping-state.json" is the main file (lost mode + audit). Merge device files over it.
       async function readGoogleDriveRoom(accessToken, roomCode) {
+        const q = encodeURIComponent("name contains 'openping-' and trashed = false");
         const listRes = await fetchWithTimeout(
-          "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name%3D'openping-state.json'&fields=files(id,name)",
+          `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&orderBy=createdTime&pageSize=100&fields=files(id,name,createdTime)`,
           { headers: { Authorization: `Bearer ${accessToken}` } }
         );
+        if (listRes.status === 401 || listRes.status === 403) throw new Error('Google sign-in expired — tap Sign in with Google again');
         if (!listRes.ok) throw new Error(`Google Drive HTTP ${listRes.status}`);
         const listData = await safeResJson(listRes);
-        const fileId = (listData.files && listData.files[0]) ? listData.files[0].id : null;
-        if (!fileId) return { fileId: null, root: { rooms: {} }, room: { devices: {}, audit: [], lostMode: false } };
-        const getRes = await fetchWithTimeout(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
-          headers: { Authorization: `Bearer ${accessToken}` }
-        });
-        const root = getRes.ok ? await safeResJson(getRes) : { rooms: {} };
-        const room = (root.rooms && root.rooms[roomCode]) || { devices: {}, audit: [], lostMode: false };
+        const byName = new Map();
+        for (const f of (listData.files || [])) if (f && f.name && f.id && !byName.has(f.name)) byName.set(f.name, f.id);
+        const fileId = byName.get('openping-state.json') || null;
+        const download = async (id) => {
+          const r = await fetchWithTimeout(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+          });
+          return r.ok ? await safeResJson(r) : null;
+        };
+        let root = (fileId && await download(fileId)) || { rooms: {} };
+        if (typeof root !== 'object' || Array.isArray(root)) root = { rooms: {} };
+        if (!root.rooms || typeof root.rooms !== 'object') root.rooms = {};
+        const devFiles = [...byName.entries()].filter(([n]) => n.startsWith(GIST_DEVICE_PREFIX)).slice(0, 25);
+        const wrappers = await Promise.all(devFiles.map(([, id]) => download(id).catch(() => null)));
+        for (const w of wrappers) {
+          const rc = String(w?.roomCode || '').trim().toUpperCase();
+          const dev = w?.device;
+          const id = String(dev?.deviceId || '');
+          if (!rc || !id || ['__proto__', 'constructor', 'prototype'].includes(id) || ['__proto__', 'constructor', 'prototype'].includes(rc)) continue;
+          if (!Object.prototype.hasOwnProperty.call(root.rooms, rc)) root.rooms[rc] = { roomCode: rc, lostMode: false, devices: {}, audit: [] };
+          root.rooms[rc].devices = root.rooms[rc].devices || {};
+          root.rooms[rc].devices[id] = Object.assign({}, dev, { _fromDeviceFile: true });
+        }
+        const room = root.rooms[roomCode] || { devices: {}, audit: [], lostMode: false };
         return { fileId, root, room };
       }
 
       async function syncGoogleDriveNow() {
         if (isGdriveSyncing) return;
         const tok = tokenEl.value.trim();
-        const roomCode = (roomEl.value.trim() || 'PAIR-4920').toUpperCase();
+        const roomCode = normRoomWeb(roomEl.value);
         if (!tok) { statusEl.textContent = 'Tap Sign in with Google first.'; return; }
         isGdriveSyncing = true;
         try {
@@ -1229,7 +1452,7 @@
         if (syncModeEl.value === 'gdrive') {
           if (pollTimer) clearInterval(pollTimer);
           syncGoogleDriveNow();
-          pollTimer = setInterval(syncGoogleDriveNow, 10000);
+          pollTimer = setInterval(() => { if (!document.hidden) syncGoogleDriveNow(); }, 10000);
           return;
         }
         if (_origConnect) _origConnect();
@@ -1282,7 +1505,7 @@
       if (pairDriveBtn) {
         pairDriveBtn.onclick = () => {
           const tok = tokenEl.value.trim();
-          const roomCode = (roomEl.value.trim() || 'PAIR-4920').toUpperCase();
+          const roomCode = normRoomWeb(roomEl.value);
           if (!tok) { statusEl.textContent = 'Sign in with Google first.'; return; }
           location.href = `openping://config?gdrive=1&room=${encodeURIComponent(roomCode)}&token=${encodeURIComponent(tok)}`;
         };
@@ -1292,7 +1515,7 @@
       lostBtn.onclick = async () => {
         if (syncModeEl.value === 'gdrive') {
           const tok = tokenEl.value.trim();
-          const roomCode = (roomEl.value.trim() || 'PAIR-4920').toUpperCase();
+          const roomCode = normRoomWeb(roomEl.value);
           if (!tok) { statusEl.textContent = 'Sign in with Google first.'; return; }
           try {
             const { fileId, root, room } = await readGoogleDriveRoom(tok, roomCode);
@@ -1313,7 +1536,7 @@
             const res = await fetchWithTimeout(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=media`, {
               method: 'PATCH',
               headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify(root)
+              body: gistMainContent(root)
             });
             if (!res.ok) throw new Error(`Drive PATCH HTTP ${res.status}`);
             currentLostMode = next;
@@ -1337,7 +1560,7 @@
           `Device Name: ${primary.deviceName || primary.deviceId}`,
           `Device ID: ${primary.deviceId}`,
           `Last Seen: ${(primary.lastSeen || primary.timestamp) ? new Date(primary.lastSeen || primary.timestamp).toISOString() : 'Unknown'}`,
-          `Battery: ${primary.batteryPct ?? 'Unknown'}%`,
+          `Battery: ${formatBatteryBadge(typeof primary.batteryPct === 'number' ? primary.batteryPct : Number(primary.batteryPct))}`,
           `Latest Coordinates: ${primary.lat}, ${primary.lng}`,
           `Map Link: https://www.openstreetmap.org/?mlat=${primary.lat}&mlon=${primary.lng}#map=17/${primary.lat}/${primary.lng}`,
           '',
@@ -1345,7 +1568,7 @@
           ...stops.map((s, idx) => `  ${idx+1}. ${new Date(s.start).toISOString()} to ${new Date(s.end).toISOString()} (${Math.max(1, Math.round((s.end - s.start)/60000))} min) @ ${s.lat}, ${s.lng}`),
           '',
           `RECENT TRAIL WAYPOINTS (${tr.length} total, showing latest 50):`,
-          ...tr.slice(-50).map((p) => `  - ${new Date(p.timestamp || Date.now()).toISOString()} | ${p.lat}, ${p.lng} (±${Math.round(p.accuracyMeters || p.accuracy || 0)}m, ${p.batteryPct ?? '?'}%)`)
+          ...tr.slice(-50).filter((p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))).map((p) => { const acc = Number(p.accuracyMeters ?? p.accuracy); const accVal = Number.isFinite(acc) && acc >= 0 ? Math.round(acc) : 0; const bat = formatBatteryBadge(typeof p.batteryPct === 'number' ? p.batteryPct : Number(p.batteryPct)); return `  - ${new Date(p.timestamp || Date.now()).toISOString()} | ${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)} (±${accVal}m, ${bat})`; })
         ];
         const repUrl = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
         const a = document.createElement('a');
@@ -1358,7 +1581,11 @@
 
       document.getElementById('encryptedBackupBtn').onclick = async () => {
         const pass = prompt('Enter a strong passphrase to encrypt your OpenPing backup (PBKDF2 210k + AES-256-GCM):');
-        if (!pass || pass.length < 6) { statusEl.textContent = 'Backup cancelled (passphrase must be 6+ chars).'; return; }
+        // The file may be stored anywhere (cloud drives, email), so the passphrase is all that protects
+        // the room code, endpoint and saved locations inside it.
+        if (!pass || pass.length < 10) { statusEl.textContent = 'Backup cancelled (passphrase must be 10+ characters).'; return; }
+        const pass2 = prompt('Type the passphrase again to confirm:');
+        if (pass2 !== pass) { statusEl.textContent = 'Backup cancelled (passphrases did not match).'; return; }
         try {
           const enc = new TextEncoder();
           const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -1380,12 +1607,21 @@
             devices: lastRenderedDevices || []
           };
           const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, enc.encode(JSON.stringify(snapshot)));
-          const toB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+          const toB64 = (buf) => {
+            const bytes = new Uint8Array(buf);
+            let bin = '';
+            for (let i = 0; i < bytes.length; i += 0x4000) {
+              bin += String.fromCharCode(...bytes.subarray(i, i + 0x4000));
+            }
+            return btoa(bin);
+          };
           const bundle = { v: 2, alg: 'PBKDF2-SHA256-210k+AES-256-GCM', salt: toB64(salt), iv: toB64(iv), ct: toB64(ct) };
+          const encUrl = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
           const a = document.createElement('a');
-          a.href = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
+          a.href = encUrl;
           a.download = `openping-encrypted-backup-${Date.now()}.enc.json`;
           a.click();
+          setTimeout(() => URL.revokeObjectURL(encUrl), 5000);
           statusEl.textContent = 'Encrypted backup (.enc.json) downloaded!';
         } catch (err) {
           statusEl.textContent = `Backup error: ${err.message}`;
@@ -1431,7 +1667,10 @@
 
       window.addEventListener('online', () => {
         statusEl.textContent = 'Connection restored — re-syncing automatically...';
-        try { syncStatus(); } catch {}
+        try {
+          if (syncModeEl.value === 'gdrive') syncGoogleDriveNow();
+          else syncStatus();
+        } catch {}
       });
       window.addEventListener('offline', () => {
         statusEl.textContent = 'Browser offline — map stays cached, will auto-resume when online.';
@@ -1441,7 +1680,7 @@
       let mapFallbackTriggered = false;
       if (typeof map !== 'undefined' && map && typeof map.on === 'function') {
         map.on('error', () => {
-          if (mapFallbackTriggered) return;
+          if (mapFallbackTriggered || !navigator.onLine) return;
           mapFallbackTriggered = true;
           try {
             map.setStyle('https://tiles.openfreemap.org/styles/bright');
@@ -1455,10 +1694,10 @@
         const base = baseUrl();
         const email = document.getElementById('cloudEmailInput').value.trim() || prompt('Account email:');
         if (!base || !email) return;
-        const code = prompt('Enter one of your 6 backup codes (e.g. OP-XXXX-XXXX):');
+        const code = prompt('Enter one of your 6 backup codes (e.g. OP-XXXXX-XXXXX-XXXXX-XXXXX):');
         if (!code) return;
-        const np = prompt('Enter your new password (6+ characters):');
-        if (!np || np.length < 6) return;
+        const np = prompt('Enter your new password (8+ characters):');
+        if (!np || np.length < 8) return;
         try {
           const res = await fetchWithTimeout(`${base}/api/auth/recover`, {
             method: 'POST',
