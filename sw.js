@@ -1,4 +1,4 @@
-const CACHE = 'openping-v73-pwa';
+const CACHE = 'openping-v118-pwa';
 const ASSETS = ['./', './index.html', './manifest.json', './legal.html', './offline.html'];
 
 self.addEventListener('install', (e) => {
@@ -18,7 +18,13 @@ self.addEventListener('fetch', (e) => {
   const reqUrl = new URL(e.request.url);
   if (reqUrl.origin !== self.location.origin || reqUrl.pathname.includes('/api/')) return;
   e.respondWith(
-    fetch(e.request).catch(() =>
+    fetch(e.request).then((res) => {
+      if (res && res.ok && !reqUrl.pathname.endsWith('/creator.html')) {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+      }
+      return res;
+    }).catch(() =>
       caches.match(e.request).then((hit) => {
         if (hit) return hit;
         if (e.request.mode === 'navigate') return caches.match('./offline.html');

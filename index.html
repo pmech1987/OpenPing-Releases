@@ -126,6 +126,24 @@
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
+  <div id="termsGateModal" style="display:none;position:fixed;inset:0;z-index:10000;background:rgba(2,6,23,0.96);color:#f8fafc;align-items:center;justify-content:center;padding:20px;font-family:system-ui,-apple-system,sans-serif;">
+    <div style="max-width:440px;width:100%;max-height:90vh;overflow-y:auto;background:#0f172a;border:1px solid #334155;border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:12px;">
+      <h2 style="margin:0;font-size:20px;color:#38bdf8;">Welcome to OpenPing</h2>
+      <p style="margin:0;font-size:13px;color:#cbd5e1;line-height:1.55;">Before using OpenPing, please read and agree to our Terms of Use &amp; Privacy Policy:</p>
+      <div style="background:#1e293b;border:1px solid #334155;border-radius:10px;padding:12px;font-size:12px;color:#cbd5e1;line-height:1.55;">
+        <strong>1. Authorized &amp; Consensual Use Only:</strong> Use OpenPing only on your own devices or with consenting partners/family who see each other equally. Covert tracking is strictly prohibited.<br/><br/>
+        <strong>2. Your Data, Your Control (POPIA / GDPR):</strong> OpenPing runs zero ads and never sells data. Locations stay in your own Google Drive (<code>drive.appdata</code> only) or your OpenPing Cloud account (30-day automatic expiry, 1-tap delete anytime).<br/><br/>
+        <strong>3. Always Transparent:</strong> Connected Android phones display a visible status notification whenever sharing is active.<br/><br/>
+        <strong>4. Disclaimer:</strong> Provided &ldquo;AS IS&rdquo; without warranty; does not replace official emergency services (10111 / 112 / 911).<br/>
+        <a href="./legal.html" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;color:#38bdf8;font-weight:600;">Read Full Terms &amp; Privacy Policy &nearr;</a>
+      </div>
+      <label style="display:flex;align-items:flex-start;gap:10px;font-size:13px;color:#f8fafc;cursor:pointer;text-transform:none;letter-spacing:0;">
+        <input id="termsGateCheckbox" type="checkbox" style="width:18px;height:18px;margin-top:2px;flex-shrink:0;" />
+        <span>I have read and agree to the OpenPing Terms of Use, Privacy Policy &amp; Mutual Consent rules.</span>
+      </label>
+      <button id="termsGateAcceptBtn" disabled style="width:100%;padding:12px;border:none;border-radius:10px;background:#22c55e;color:#052e16;font-weight:700;font-size:15px;opacity:0.45;cursor:not-allowed;">Accept &amp; Continue</button>
+    </div>
+  </div>
   <div id="appAuthOverlay" style="display:none;position:fixed;inset:0;z-index:9999;background:#0b1220;color:#e2e8f0;align-items:center;justify-content:center;padding:24px;text-align:center;">
     <div style="max-width:340px;width:100%;background:#111c30;border:1px solid #1e293b;border-radius:16px;padding:24px;">
       <h2 style="margin:0 0 8px;font-size:20px;color:#f8fafc;">Connect Google Drive</h2>
@@ -248,16 +266,17 @@
         <button id="shareInviteBtn" style="flex:1;background:#0ea5e9;color:#082f49;">Share Invite Link</button>
         <button id="browserShareBtn" style="flex:1;background:#334155;color:#f8fafc;">Share My Location</button>
       </div>
-      <div class="row">
-        <button id="webCheckInBtn" style="flex:1;background:#16a34a;color:#fff;">Check In Safe</button>
-        <button id="webDirectionsBtn" style="flex:1;background:#334155;color:#f8fafc;">Directions</button>
-        <button id="exportGpxBtn" style="flex:0.6;background:#1e293b;color:#38bdf8;border:1px solid #334155;">GPX</button>
-        <button id="exportReportBtn" style="flex:0.8;background:#1e293b;color:#facc15;border:1px solid #334155;">Report</button>
-        <button id="encryptedBackupBtn" style="flex:0.9;background:#1e293b;color:#a78bfa;border:1px solid #4c1d95;">Enc Backup</button>
-        <button id="encryptedRestoreBtn" style="flex:0.9;background:#1e293b;color:#34d399;border:1px solid #065f46;">Enc Restore</button>
+      <div class="row" style="flex-wrap:wrap;gap:6px;">
+        <button id="webCheckInBtn" style="flex:1 1 30%;min-width:92px;background:#16a34a;color:#fff;">Check In Safe</button>
+        <button id="webDirectionsBtn" style="flex:1 1 30%;min-width:92px;background:#334155;color:#f8fafc;">Directions</button>
+        <button id="exportGpxBtn" style="flex:1 1 30%;min-width:92px;background:#1e293b;color:#38bdf8;border:1px solid #334155;">GPX</button>
+        <button id="exportReportBtn" style="flex:1 1 30%;min-width:92px;background:#1e293b;color:#facc15;border:1px solid #334155;">Report</button>
+        <button id="encryptedBackupBtn" style="flex:1 1 30%;min-width:92px;background:#1e293b;color:#a78bfa;border:1px solid #4c1d95;">Enc Backup</button>
+        <button id="encryptedRestoreBtn" style="flex:1 1 30%;min-width:92px;background:#1e293b;color:#34d399;border:1px solid #065f46;">Enc Restore</button>
         <input id="encryptedRestoreFile" type="file" accept=".json,.enc.json" style="display:none;" />
       </div>
-      <div id="statusText" class="mono">Choose GitHub Gist or Custom Server</div>
+      <a id="downloadAppDashBtn" href="https://github.com/Pmech1987/OpenPing-Releases/releases/latest/download/openping-latest.apk" target="_blank" rel="noopener" style="display:block;text-align:center;padding:9px 12px;border-radius:10px;background:#0f172a;border:1px solid #38bdf8;color:#38bdf8;font-size:13px;font-weight:700;text-decoration:none;margin-top:8px;">Download Android App (24/7 Tracking)</a>
+      <div id="statusText" class="mono">Sign in above to sync your live map</div>
     </div>
 
     <div class="card">
@@ -519,7 +538,7 @@
         } else {
           const base = baseUrl();
           if (!base || !token) {
-            statusEl.textContent = 'Enter server URL and Bearer token';
+            statusEl.textContent = 'Sign in or tap Create Account above with your email & password to join this circle.';
             return;
           }
           safeStorageSet('openping_endpoint', base);
@@ -755,6 +774,30 @@
     };
   </script>
   <script>
+    (function () {
+      const modal = document.getElementById('termsGateModal');
+      const cb = document.getElementById('termsGateCheckbox');
+      const btn = document.getElementById('termsGateAcceptBtn');
+      if (!modal || !cb || !btn) return;
+      let accepted = false;
+      try { accepted = localStorage.getItem('openping_terms_accepted_v1') === '1'; } catch {}
+      const isAppAuthHandoff = new URLSearchParams(location.search).get('gdriveSignIn') === '1';
+      if (!accepted && !isAppAuthHandoff) {
+        modal.style.display = 'flex';
+        cb.onchange = () => {
+          btn.disabled = !cb.checked;
+          btn.style.opacity = cb.checked ? '1' : '0.45';
+          btn.style.cursor = cb.checked ? 'pointer' : 'not-allowed';
+        };
+        btn.onclick = () => {
+          if (!cb.checked) return;
+          try { localStorage.setItem('openping_terms_accepted_v1', '1'); } catch {}
+          modal.style.display = 'none';
+        };
+      }
+    })();
+  </script>
+  <script>
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
@@ -771,6 +814,7 @@
       <input id="inviteMyName" placeholder="e.g. My Phone" style="width:100%;padding:9px;border-radius:8px;border:1px solid #334155;background:#020617;color:#f8fafc;" />
       <button id="acceptBrowserBtn" style="padding:11px;border:none;border-radius:10px;background:#22c55e;color:#052e16;font-weight:700;cursor:pointer;">Yes, I Agree — Share Locations</button>
       <button id="openAppBtn" style="padding:10px;border:1px solid #38bdf8;border-radius:10px;background:transparent;color:#38bdf8;font-weight:600;cursor:pointer;">Open in OpenPing Android App</button>
+      <a id="downloadAppInviteBtn" href="https://github.com/Pmech1987/OpenPing-Releases/releases/latest/download/openping-latest.apk" target="_blank" rel="noopener" style="display:block;text-align:center;padding:10px;border:1px solid #334155;border-radius:10px;background:#1e293b;color:#f8fafc;font-size:13px;font-weight:600;text-decoration:none;">Don't have the app? Download for Android (APK)</a>
       <button id="declineInviteBtn" style="padding:8px;border:none;border-radius:10px;background:transparent;color:#94a3b8;cursor:pointer;">Decline</button>
     </div>
   </div>
