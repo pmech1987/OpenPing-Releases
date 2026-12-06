@@ -708,9 +708,19 @@
         auditEl.innerHTML = '<div class="muted">No Lost Mode or revocation events yet.</div>';
         return;
       }
-      auditEl.innerHTML = audit.slice(0, 10).map(ev => `
-        <div class="audit-item">
-          <div><strong>${escapeHtml(ev.title)}</strong> <span class="mono">${new Date(ev.timestamp).toLocaleTimeString()}</span></div>
+      // Help requests from the last hour are pinned to the top and shown in red.
+      const nowMs = Date.now();
+      const isRecentHelp = (ev) => ev && ev.title === 'URGENT HELP' && Number(ev.timestamp) > nowMs - 3600000;
+      const ordered = audit.filter(isRecentHelp).concat(audit.filter((ev) => !isRecentHelp(ev)));
+      const timeLabel = (ts) => {
+        const d = new Date(Number(ts));
+        if (!Number.isFinite(d.getTime()) || d.getTime() <= 0) return '--:--';
+        const sameDay = d.toDateString() === new Date(nowMs).toDateString();
+        return sameDay ? d.toLocaleTimeString() : d.toLocaleString();
+      };
+      auditEl.innerHTML = ordered.slice(0, 10).map(ev => `
+        <div class="audit-item"${isRecentHelp(ev) ? ' style="border-left:4px solid #ef4444;background:rgba(239,68,68,0.12);padding-left:8px;"' : ''}>
+          <div><strong${isRecentHelp(ev) ? ' style="color:#f87171"' : ''}>${escapeHtml(ev.title)}</strong> <span class="mono">${escapeHtml(timeLabel(ev.timestamp))}</span></div>
           <div class="muted">${escapeHtml(ev.detail)}</div>
         </div>
       `).join('');
@@ -927,8 +937,12 @@
           const distM = browserHaversineM(lastBrowserAnchor.lat, lastBrowserAnchor.lng, rawLat, rawLng);
           const impliedSpd = ageMs >= 1000 ? distM / (ageMs / 1000) : 0;
           const isTeleport = ageMs >= 1000 && ageMs <= 120000 && impliedSpd > 95 && distM > 120;
-          const minMove = Math.max(18, Math.max(lastBrowserAnchor.accuracyMeters, rawAcc) * 1.15);
-          if (isColdReg || isTeleport || distM < minMove) {
+          // Same rules as the app (DriftMath.kt): 1.5x worse accuracy, and a REPORTED near-zero speed
+          // means a jump within 3x accuracy is drift. Browsers often report speed as null (unknown): ignored.
+          const minMove = Math.max(18, Math.max(lastBrowserAnchor.accuracyMeters, rawAcc) * 1.5);
+          const speedKnown = typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed);
+          const isDopplerDrift = speedKnown && pos.coords.speed < 0.3 && distM < 3 * Math.max(lastBrowserAnchor.accuracyMeters, rawAcc);
+          if (isColdReg || isTeleport || isDopplerDrift || distM < minMove) {
             pendingBrowserMove = null;
             browserConfirmedMoving = false;
             if (!isColdReg && !isTeleport && rawAcc < lastBrowserAnchor.accuracyMeters) {
@@ -1499,7 +1513,8 @@
         distEl.textContent = `${validTr.length} pts · ${dStr}`;
         listEl.innerHTML = validTr.slice().reverse().slice(0, 25).map((p) => {
           const pLat = Number(p.lat), pLng = Number(p.lng);
-          const t = new Date(p.timestamp || Date.now()).toLocaleTimeString();
+          const tsNum = Number(p.timestamp);
+          const t = Number.isFinite(tsNum) && tsNum > 0 ? new Date(tsNum).toLocaleTimeString() : '--:--';
           const link = `https://www.openstreetmap.org/?mlat=${pLat}&mlon=${pLng}#map=17/${pLat}/${pLng}`;
           const rawAcc = Number(p.accuracyMeters ?? p.accuracy);
           const accVal = Number.isFinite(rawAcc) && rawAcc >= 0 ? Math.round(rawAcc) : 0;
