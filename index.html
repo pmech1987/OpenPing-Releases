@@ -579,7 +579,7 @@
           delete markers[id];
           try {
             if (map.isStyleLoaded()) {
-              for (const srcId of [`acc-${id}`, `trail-${id}`]) {
+              for (const srcId of [`acc-${id}`, `trail-dots-${id}`, `trail-${id}`]) {
                 if (map.getLayer(srcId)) map.removeLayer(srcId);
                 if (map.getSource(srcId)) map.removeSource(srcId);
               }
@@ -675,18 +675,45 @@
 
           if (Array.isArray(dev.trail) && dev.trail.length > 1) {
             const srcId = `trail-${dev.deviceId}`;
-            const coords = dev.trail.map(p => [p.lng, p.lat]);
-            const geojson = { type: 'Feature', geometry: { type: 'LineString', coordinates: coords } };
+            const dotId = `trail-dots-${dev.deviceId}`;
+            const pts = dev.trail
+              .map((p) => ({ lat: Number(p.lat), lng: Number(p.lng), t: Number(p.timestamp) }))
+              .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng) && !(p.lat === 0 && p.lng === 0) &&
+                p.lat >= -90 && p.lat <= 90 && p.lng >= -180 && p.lng <= 180);
+            // Same rule as the app: break the line at gaps (> 3 min, or > 300 m faster than 60 m/s),
+            // so a missed stretch shows as a gap instead of a straight line across the map.
+            const runs = [];
+            let run = [];
+            pts.forEach((p, i) => {
+              if (i > 0) {
+                const q = pts[i - 1];
+                const dt = Number.isFinite(p.t) && Number.isFinite(q.t) ? Math.max(0, p.t - q.t) : 0;
+                const d = haversineMetersWeb(q.lat, q.lng, p.lat, p.lng);
+                const tooFast = d > 300 && (dt <= 0 || d / (dt / 1000) > 60);
+                if (dt > 180000 || tooFast) { if (run.length > 1) runs.push(run); run = []; }
+              }
+              run.push([p.lng, p.lat]);
+            });
+            if (run.length > 1) runs.push(run);
+            const lineGeo = { type: 'Feature', geometry: { type: 'MultiLineString', coordinates: runs } };
+            const dotGeo = {
+              type: 'FeatureCollection',
+              features: pts.slice(-600, -1).map((p) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] } }))
+            };
+            const color = dev.lostMode ? '#f59e0b' : '#00d2ff';
             if (map.getSource(srcId)) {
-              map.getSource(srcId).setData(geojson);
+              map.getSource(srcId).setData(lineGeo);
             } else {
-              map.addSource(srcId, { type: 'geojson', data: geojson });
-              map.addLayer({
-                id: srcId,
-                type: 'line',
-                source: srcId,
-                paint: { 'line-color': dev.lostMode ? '#f59e0b' : '#00d2ff', 'line-width': 3, 'line-opacity': 0.85 }
-              });
+              map.addSource(srcId, { type: 'geojson', data: lineGeo });
+              map.addLayer({ id: srcId, type: 'line', source: srcId,
+                paint: { 'line-color': color, 'line-width': 3, 'line-opacity': 0.7 } });
+            }
+            if (map.getSource(dotId)) {
+              map.getSource(dotId).setData(dotGeo);
+            } else {
+              map.addSource(dotId, { type: 'geojson', data: dotGeo });
+              map.addLayer({ id: dotId, type: 'circle', source: dotId,
+                paint: { 'circle-radius': 4, 'circle-color': color, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 } });
             }
           }
         }
@@ -724,6 +751,13 @@
           <div class="muted">${escapeHtml(ev.detail)}</div>
         </div>
       `).join('');
+    }
+
+    function haversineMetersWeb(lat1, lng1, lat2, lng2) {
+      const r = (d) => d * Math.PI / 180;
+      const dLat = r(lat2 - lat1), dLng = r(lng2 - lng1);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(r(lat1)) * Math.cos(r(lat2)) * Math.sin(dLng / 2) ** 2;
+      return 6371000 * 2 * Math.atan2(Math.sqrt(Math.min(1, a)), Math.sqrt(Math.max(0, 1 - a)));
     }
 
     function escapeHtml(s) {
