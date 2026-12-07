@@ -23,3 +23,6 @@
 6. **Circle events.** "Safe Check-In" and "Need Help" send your device name, a short message and your last known place to the shared backend, where everyone in your circle can see them.
 7. **Feedback & bug reports.** If you send feedback from the app or website, the message, the app version and any contact details you choose to add go to the maintainer's OpenPing Cloud inbox. Resolved reports are deleted after 90 days; the inbox keeps at most the newest 2,000 reports.
 8. **Transparency.** While sharing is active, Android shows an ongoing notification. Every action is recorded in the on-device Transparency Audit Log. You can stop sharing in one tap or uninstall at any time.
+
+## Safeguards against misuse
+While sharing, OpenPing always shows a notification, reminds the person whose phone is sharing every 3 days (with how many people can see the location and a one-tap Stop), and keeps an activity log on the phone, including which Terms version was accepted. If you think OpenPing is tracking you without your consent, see [SAFETY.md](SAFETY.md).
