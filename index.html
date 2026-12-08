@@ -418,6 +418,10 @@
     tokenEl.value = safeStorageGet('openping_token', '');
 
     let currentLostMode = false;
+    // Your own phones seen in the last refresh (server mode), so Lost Mode can target exactly one.
+    let ownedDevicesSeen = [];
+    // Gist mode: the phone chosen with "Lost Mode for this phone" (set just before the toggle runs).
+    let lostGistTarget = '';
     let markers = {};
     let pollTimer = null;
     let hasCentered = false;
@@ -542,11 +546,17 @@
             return;
           }
           safeStorageSet('openping_endpoint', base);
-          const res = await fetchWithTimeout(`${base}/api/status?room=${encodeURIComponent(roomCode)}`, {
+          // Incremental trails: a full 150-point download only on the first sync, every 20th poll (~5 min),
+          // after a gap, or when the room changes. Other polls fetch the newest 15 points and merge them into
+          // what we already have, which cuts the server's database reads by about 90%.
+          const cacheKey = `${base}|${roomCode}`;
+          const needFull = !trailCache.key || trailCache.key !== cacheKey || trailCache.polls % 20 === 0 || trailCache.forceFull;
+          const res = await fetchWithTimeout(`${base}/api/status?room=${encodeURIComponent(roomCode)}&trail=${needFull ? 150 : 15}`, {
             headers: { Authorization: `Bearer ${token}` }
           });
           data = await safeResJson(res);
           if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          data.devices = mergeTrails(cacheKey, Array.isArray(data.devices) ? data.devices : [], needFull);
         }
 
         currentLostMode = Boolean(data.lostMode);
@@ -562,6 +572,32 @@
       }
     }
 
+    // Trail cache for incremental polling (server mode only).
+    var trailCache = { key: '', polls: 0, forceFull: false, byId: {} };
+    function mergeTrails(cacheKey, devices, full) {
+      if (trailCache.key !== cacheKey) trailCache.byId = {};
+      trailCache.key = cacheKey;
+      trailCache.polls++;
+      trailCache.forceFull = false;
+      for (const dev of devices) {
+        if (!dev || !dev.deviceId) continue;
+        const fresh = Array.isArray(dev.trail) ? dev.trail.filter((p) => p && Number.isFinite(Number(p.timestamp))) : [];
+        const old = full ? [] : (trailCache.byId[dev.deviceId] || []);
+        // Failsafe: if the newest 15 don't overlap what we hold, points were missed in between: fetch everything next poll.
+        if (!full && old.length && fresh.length >= 15 && Number(fresh[0].timestamp) > Number(old[old.length - 1].timestamp)) {
+          trailCache.forceFull = true;
+        }
+        const byTs = new Map();
+        for (const p of old) byTs.set(Number(p.timestamp), p);
+        for (const p of fresh) byTs.set(Number(p.timestamp), p);
+        const merged = [...byTs.values()].sort((a, b) => Number(a.timestamp) - Number(b.timestamp)).slice(-150);
+        trailCache.byId[dev.deviceId] = merged;
+        dev.trail = merged;
+        if (merged.length) dev.latest = merged[merged.length - 1];
+      }
+      return devices;
+    }
+
     function renderDevices(devices) {
       // Shared Gist/Drive files can contain anything; never let a malformed entry break the dashboard.
       devices = Array.isArray(devices) ? devices.filter((d) => d && typeof d === 'object') : [];
@@ -572,6 +608,7 @@
         return;
       }
       devicesEl.innerHTML = '';
+      ownedDevicesSeen = [];
       const activeIds = new Set(devices.map(d => d.deviceId).filter(Boolean));
       Object.keys(markers).forEach((id) => {
         if (!activeIds.has(id)) {
@@ -598,6 +635,19 @@
         const agoLabel = agoSec < 10 ? 'Just now' : agoSec < 60 ? `${agoSec}s ago` : agoSec < 3600 ? `${Math.round(agoSec / 60)}m ago` : agoSec < 172800 ? `${Math.round(agoSec / 3600)}h ago` : `${Math.round(agoSec / 86400)} days ago`;
         const staleBadge = agoSec > 600 ? '<span class="pill" style="background:#7f1d1d;color:#fecaca;">OFFLINE</span>' : `<span class="pill">${dev.directBoot ? 'DIRECT BOOT' : 'STANDARD'}</span>`;
         const coordText = hasCoords ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : 'Awaiting GPS fix';
+        // Dwell: still phones send heartbeats that refresh "last seen" without adding trail points, so the gap
+        // between the newest trail point and "last seen" is how long the phone has stayed at this spot.
+        const dwellLine = (() => {
+          const tr = Array.isArray(dev.trail) ? dev.trail : [];
+          const lastPt = tr.length ? Number(tr[tr.length - 1].timestamp) : NaN;
+          const seenTs = Number(dev.lastSeen || dev.timestamp);
+          if (!Number.isFinite(lastPt) || !Number.isFinite(seenTs) || agoSec > 600) return '';
+          const dwellMin = Math.floor((seenTs - lastPt) / 60000);
+          if (dwellMin < 3) return '';
+          const since = new Date(lastPt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          const dur = dwellMin < 120 ? `${dwellMin} min` : `${Math.floor(dwellMin / 60)} h ${dwellMin % 60} min`;
+          return `<div class="muted" style="font-size:12px;">📍 At this spot for ${dur} (since ${escapeHtml(since)})</div>`;
+        })();
         const navLinks = hasCoords
           ? `<div style="margin-top:6px;display:flex;gap:10px;font-size:12px;"><a href="https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#38bdf8;text-decoration:none;font-weight:600;">Navigate ↗</a><a href="https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:#94a3b8;text-decoration:none;">OSM ↗</a></div>`
           : '';
@@ -608,6 +658,7 @@
           </div>
           <div class="mono">${coordText} (±${Number.isFinite(Number(dev.accuracy ?? dev.accuracyMeters)) && Number(dev.accuracy ?? dev.accuracyMeters) >= 0 ? Math.round(Number(dev.accuracy ?? dev.accuracyMeters)) : 0}m)</div>
           <div class="muted">Battery ${formatBatteryBadge(dev.batteryPct)} · ${escapeHtml(dev.provider || 'gps')} · ${agoLabel}</div>
+          ${dwellLine}
           ${navLinks}
         `;
         if (hasCoords) {
@@ -628,11 +679,47 @@
                 headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
                 body: JSON.stringify({ deviceId: dev.deviceId })
               });
-              statusEl.textContent = r.ok ? `Ring queued for ${dev.deviceName || dev.deviceId} (rings at its next check-in).` : `Ring error HTTP ${r.status}`;
+              statusEl.textContent = r.ok ? `Ring queued for ${dev.deviceName || dev.deviceId} (rings at its next check-in, usually within a minute).` : `Ring error HTTP ${r.status}`;
               if (r.ok) ringBtn.textContent = 'Ring queued…';
             } catch (err) { statusEl.textContent = `Ring error: ${err.message}`; }
           };
           card.appendChild(ringBtn);
+          ownedDevicesSeen.push({ deviceId: dev.deviceId, deviceName: dev.deviceName || dev.deviceId });
+          // Lost Mode for THIS phone only (the account-wide toggle also put the phone you're searching from
+          // into 10 s Lost Mode when it had OpenPing signed in to the same account).
+          const lostOne = document.createElement('button');
+          lostOne.textContent = dev.lostMode ? 'Lost Mode ON – turn off' : 'Lost Mode for this phone';
+          lostOne.style.cssText = 'margin-top:6px;margin-left:6px;padding:4px 10px;font-size:12px;width:auto;' + (dev.lostMode ? 'background:#f59e0b;color:#0f172a;' : '');
+          lostOne.onclick = async (ev) => {
+            ev.stopPropagation();
+            const tok = tokenEl.value.trim();
+            if (!baseUrl() || !tok) { statusEl.textContent = 'Sign in first.'; return; }
+            const next = !dev.lostMode;
+            try {
+              const r = await fetchWithTimeout(`${baseUrl()}/api/lost-mode`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ roomCode: normRoomWeb(roomEl.value), deviceId: dev.deviceId, lostMode: next, requestedBy: 'Web Dashboard' })
+              });
+              statusEl.textContent = r.ok
+                ? `Lost Mode ${next ? 'ON' : 'OFF'} for ${dev.deviceName || dev.deviceId} (applies at its next check-in).`
+                : `Lost Mode error: ${(await r.json().catch(() => ({}))).error || 'HTTP ' + r.status}`;
+              if (r.ok) syncStatus();
+            } catch (err) { statusEl.textContent = `Lost Mode error: ${err.message}`; }
+          };
+          card.appendChild(lostOne);
+        }
+        if (syncModeEl.value === 'gist' && !dev.lostMode) {
+          const lostG = document.createElement('button');
+          lostG.textContent = 'Lost Mode for this phone';
+          lostG.style.cssText = 'margin-top:6px;padding:4px 10px;font-size:12px;width:auto;';
+          lostG.onclick = async (ev) => {
+            ev.stopPropagation();
+            lostGistTarget = dev.deviceId;
+            currentLostMode = false;
+            try { await lostBtn.onclick(); } finally { lostGistTarget = ''; }
+          };
+          card.appendChild(lostG);
         }
         devicesEl.appendChild(card);
 
@@ -767,11 +854,19 @@
     document.getElementById('connectBtn').onclick = () => {
       syncStatus();
       if (pollTimer) clearInterval(pollTimer);
-      pollTimer = setInterval(() => { if (!document.hidden) syncStatus(); }, 6000);
+      pollTimer = setInterval(() => { if (!document.hidden) syncStatus(); }, 15000);
     };
 
     lostBtn.onclick = async () => {
       const mode = syncModeEl.value;
+      let lostTarget = '';
+      if (mode === 'server' && !currentLostMode) {
+        if (ownedDevicesSeen.length > 1) {
+          statusEl.textContent = 'You have more than one phone on this account: tap "Lost Mode for this phone" on the lost phone in the list below.';
+          return;
+        }
+        if (ownedDevicesSeen.length === 1) lostTarget = ownedDevicesSeen[0].deviceId;
+      }
       const roomCode = normRoomWeb(roomEl.value);
       const token = tokenEl.value.trim();
       const next = !currentLostMode;
@@ -781,8 +876,18 @@
           if (!gistId || !token) throw new Error('Gist ID and GitHub token required to toggle Lost Mode');
           const { root, room } = await readGistRoom(gistId, token, roomCode);
           root.rooms = root.rooms || {};
-          room.lostMode = next;
-          for (const dev of Object.values(room.devices || {})) dev.lostMode = next;
+          // Same rule as OpenPing Cloud: switching ON targets one phone. With several phones in the room the
+          // device id comes from the prompt-free list shown below the map; switching OFF clears all.
+          const gistDevs = Object.values(room.devices || {});
+          if (next && gistDevs.length > 1) {
+            const named = gistDevs.find((d) => d.deviceId === lostGistTarget);
+            if (!named) throw new Error('Several phones in this room: tap "Lost Mode for this phone" on the lost phone in the list.');
+            named.lostMode = true;
+            room.lostMode = true;
+          } else {
+            room.lostMode = next;
+            for (const dev of gistDevs) dev.lostMode = next;
+          }
           room.audit = room.audit || [];
           room.audit.unshift({
             id: String(Date.now()),
@@ -807,9 +912,9 @@
           const res = await fetchWithTimeout(`${base}/api/lost-mode`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ roomCode, lostMode: next, requestedBy: 'OpenFreeMap Web Dashboard' })
+            body: JSON.stringify({ roomCode, lostMode: next, deviceId: lostTarget, requestedBy: 'OpenFreeMap Web Dashboard' })
           });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
         }
         syncStatus();
       } catch (err) {
@@ -1514,6 +1619,7 @@
             body: JSON.stringify({ deviceId: devId.trim() })
           });
           statusEl.textContent = res.ok ? `Removed device ${devId.trim()}.` : `Delete error HTTP ${res.status}`;
+          trailCache.forceFull = true;
           syncStatus();
         } catch (err) { statusEl.textContent = `Delete error: ${err.message}`; }
       };

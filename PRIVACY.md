@@ -26,3 +26,9 @@
 
 ## Safeguards against misuse
 While sharing, OpenPing always shows a notification, reminds the person whose phone is sharing every 3 days (with how many people can see the location and a one-tap Stop), and keeps an activity log on the phone, including which Terms version was accepted. If you think OpenPing is tracking you without your consent, see [SAFETY.md](SAFETY.md).
+
+## Motion sensor
+While sharing is on, OpenPing reads the phone's motion sensor (accelerometer) on the phone itself to tell whether the phone is lying still, being carried while walking, or travelling. This is used only to stop GPS drift from moving your pin when you haven't moved. Motion readings and step counts are processed in memory on the phone and are never stored, uploaded or shared. The only thing derived from it that leaves the phone is a yes/no flag on a check-in saying "this phone has not moved since its last position", so the server can show it as still there. No extra permission is needed and no fitness or health data is collected.
+
+## Less data while you stay put
+When your phone stays in one place, it stops sending repeat positions. It sends only a short "still here" check-in about once a minute (every 30 seconds in Lost Mode) so the people you share with can see the phone is still active. The server also ignores repeat positions from the same spot instead of storing each one. So staying home all evening adds one point to your trail, not hundreds.

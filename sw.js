@@ -15,8 +15,12 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
-  const reqUrl = new URL(e.request.url);
+  let reqUrl;
+  try { reqUrl = new URL(e.request.url); } catch { return; }
+  // Only this site's own static files are handled; anything else (other hosts, the API, odd schemes,
+  // URLs carrying credentials) goes straight to the browser untouched, so the worker can't be used to reach them.
   if (reqUrl.origin !== self.location.origin || reqUrl.pathname.includes('/api/')) return;
+  if (!/^https?:$/.test(reqUrl.protocol) || reqUrl.username || reqUrl.password) return;
   e.respondWith(
     fetch(e.request).then((res) => {
       if (res && res.ok && !reqUrl.search && !e.request.headers.has('Authorization') && !reqUrl.pathname.endsWith('/creator.html')) {
