@@ -32,3 +32,6 @@ While sharing is on, OpenPing reads the phone's motion sensor (accelerometer) on
 
 ## Less data while you stay put
 When your phone stays in one place, it stops sending repeat positions. It sends only a short "still here" check-in about once a minute (every 30 seconds in Lost Mode) so the people you share with can see the phone is still active. The server also ignores repeat positions from the same spot instead of storing each one. So staying home all evening adds one point to your trail, not hundreds.
+
+## Places learned on your phone
+To tell a real move from indoor GPS wobble, the app learns up to 8 places where your phone often stays still, such as home and work. For each one it keeps a centre point, how far GPS wanders there, and a visit count. This is kept only on the phone, encrypted, and is never uploaded. "Clear trail" and "Stop Sharing & Revoke Access" both delete it.
